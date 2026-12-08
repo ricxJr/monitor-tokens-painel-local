@@ -639,6 +639,10 @@ def rate_limits():
 VERSAO_MINIMA = (2, 1, 334)  # abaixo disso o Opus 5.5 não compacta em ~367k e a sessão cresce até 1M
 ROTULO_EN = {"claude-vscode": "VS Code", "claude-desktop": "Desktop", "cli": "Terminal", "sdk-cli": "SDK / claude -p"}
 JANELA_AVISO_MS = 14 * 86400000  # só avisa versão antiga de interface usada nos últimos 14 dias
+# cada interface tem a própria cópia do Claude Code: "claude update" só atualiza a do terminal
+DICA_ATUALIZAR = {"Terminal": "rode 'claude update' no terminal",
+                  "VS Code": "atualize a extensão Claude Code no VS Code",
+                  "Desktop": "atualize o app Claude Desktop ('claude update' não mexe nele)"}
 
 
 def _vtuple(v):
@@ -1254,6 +1258,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 with open(os.path.join(RES, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
+            if u.path == "/vendor/echarts.min.js":
+                # biblioteca de gráficos embutida (Apache 2.0): o painel não busca nada na internet
+                with open(os.path.join(RES, "vendor", "echarts.min.js"), "rb") as fh:
+                    return self._send(200, fh.read(), "text/javascript; charset=utf-8")
             if u.path in ("/api/data", "/api/session", "/api/export") and not READY.is_set():
                 feitos, total = STORE.prog
                 return self._send(200, json.dumps({"loading": True, "done": feitos, "total": total}).encode(), "application/json")
@@ -1351,7 +1359,10 @@ def main():
             print(f"ATENÇÃO: modelo sem preço em pricing.json: {m} (o custo dele fica de fora dos totais).", flush=True)
         for e in env_info(STORE.snapshot()[0])["interfaces"]:
             if e["antiga"]:
-                print(f"ATENÇÃO: {e['interface']} na versão {e['versao']} (mínima recomendada {env_info([])['minima']}).", flush=True)
+                quando = datetime.fromtimestamp(e["ultimoUso"] / 1000).strftime("%d/%m %H:%M")
+                print(f"ATENÇÃO: o Claude Code do {e['interface']} estava na versão {e['versao']} no último uso ({quando}); "
+                      f"mínima recomendada {env_info([])['minima']}. Para atualizar, {DICA_ATUALIZAR.get(e['interface'], 'atualize essa instalação')}.",
+                      flush=True)
 
     threading.Thread(target=primeira_leitura, daemon=True).start()
     if not a.no_browser:

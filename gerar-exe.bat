@@ -14,7 +14,7 @@ if not defined PY (
 %PY% -m PyInstaller --version >nul 2>nul || %PY% -m pip install pyinstaller || (pause & exit /b 1)
 
 %PY% -m PyInstaller --noconfirm --clean --onefile --name monitor-tokens ^
-  --add-data "%~dp0index.html;." --add-data "%~dp0pricing.json;." ^
+  --add-data "%~dp0index.html;." --add-data "%~dp0pricing.json;." --add-data "%~dp0vendor;vendor" ^
   --workpath build --specpath build --distpath dist "%~dp0server.py" || (pause & exit /b 1)
 %PY% -m PyInstaller --noconfirm --onefile --name statusline-captura ^
   --workpath build --specpath build --distpath dist "%~dp0statusline-captura.py" || (pause & exit /b 1)
