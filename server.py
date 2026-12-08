@@ -10,7 +10,12 @@ from urllib.parse import parse_qs, urlparse
 import socket
 import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Como .exe (PyInstaller), o script roda de uma pasta temporária que some ao fechar: os dados do usuário
+# (cache, pricing.json editável, pastas.txt) ficam ao lado do .exe (HERE) e só os recursos embutidos
+# (index.html e o pricing.json de origem) vêm do pacote (RES).
+FROZEN = bool(getattr(sys, "frozen", False))
+HERE = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
+RES = getattr(sys, "_MEIPASS", HERE)
 PROJECTS = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "projects")
 CACHE_PATH = os.path.join(HERE, ".cache", "cache.json")
 PASTAS_PATH = os.path.join(HERE, "pastas.txt")
@@ -20,7 +25,15 @@ BLOCK_MS = 5 * 3600 * 1000
 CHARS_PER_TOKEN = 3.6  # estimativa para tamanho de tool_result (JSON/pt-BR)
 IMAGE_TOK = 1500       # imagem cujo tamanho não dá para ler do cabeçalho
 
-with open(os.path.join(HERE, "pricing.json"), encoding="utf-8") as fh:
+PRICING_PATH = os.path.join(HERE, "pricing.json")
+if FROZEN and not os.path.exists(PRICING_PATH):
+    # primeira execução do .exe: deixa uma cópia editável ao lado dele
+    try:
+        import shutil
+        shutil.copyfile(os.path.join(RES, "pricing.json"), PRICING_PATH)
+    except OSError:
+        PRICING_PATH = os.path.join(RES, "pricing.json")
+with open(PRICING_PATH, encoding="utf-8") as fh:
     PRICING = json.load(fh)
 
 
@@ -1239,7 +1252,7 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         try:
             if u.path in ("/", "/index.html"):
-                with open(os.path.join(HERE, "index.html"), "rb") as fh:
+                with open(os.path.join(RES, "index.html"), "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
             if u.path in ("/api/data", "/api/session", "/api/export") and not READY.is_set():
                 feitos, total = STORE.prog
