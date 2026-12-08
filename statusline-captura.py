@@ -13,7 +13,8 @@ não grava prompt, caminho nem nome de sessão.
 """
 import json, os, subprocess, sys, time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# como .exe, grava ao lado dele (mesma pasta do monitor-tokens.exe); como script, ao lado do .py
+HERE = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 DESTINO = os.path.join(HERE, ".cache", "rate_limits.json")
 
 
@@ -67,7 +68,7 @@ def main():
             partes.append("5h " + pct(cap["five_hour"]))
         if pct(cap.get("seven_day")):
             partes.append("7d " + pct(cap["seven_day"]))
-    print(" · ".join(partes))
+    sys.stdout.buffer.write((" · ".join(partes) + "\n").encode("utf-8"))
 
 
 if __name__ == "__main__":
