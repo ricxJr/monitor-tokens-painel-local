@@ -1,0 +1,9 @@
+# Cache local com historico de uso (ids de sessao, caminhos de projetos): nunca publicar
+.cache/
+
+# Gerado pelo Python
+__pycache__/
+*.pyc
+
+# Resumos exportados pelo painel
+monitor-tokens-resumo-*.json

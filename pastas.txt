@@ -1,0 +1,7 @@
+# Pastas de histórico de OUTRAS máquinas (uma por linha). Linhas com # são ignoradas.
+# A pasta desta máquina (C:\Users\<você>\.claude\projects) já é lida automaticamente.
+#
+# Formato:  Nome da máquina=Caminho da pasta projects copiada de lá
+# Exemplos (tire o # para usar):
+# Notebook=D:\historico\notebook\projects
+# Servidor=\servidor\compartilhado\claude-servidor\projects

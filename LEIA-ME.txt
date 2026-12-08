@@ -1,0 +1,38 @@
+MONITOR DE TOKENS - CLAUDE CODE (painel local)
+==============================================
+
+O que e
+-------
+Painel que le o historico de uso do Claude Code NO SEU COMPUTADOR e mostra:
+- janela de 5 horas ao vivo (gasto, tempo restante, projecao)
+- custo e tokens por dia, horario, modelo, sessao e projeto
+- peso de cada ferramenta/MCP no contexto
+- consumo por skill e por subagente
+- calibracao dos precos contra o custo que o proprio Claude Code registra
+
+Como usar
+---------
+1. Tenha o Python 3 instalado (https://www.python.org/downloads/).
+2. De dois cliques em iniciar.bat. O navegador abre em http://127.0.0.1:8765/
+   (a primeira leitura pode levar cerca de 1 minuto; as seguintes usam cache e sao rapidas).
+3. Para fechar, feche a janela preta ou use Ctrl+C.
+Outra porta:  iniciar.bat --port 8766      Sem abrir o navegador:  iniciar.bat --no-browser
+
+Enviar o resumo
+---------------
+Clique em "Exportar resumo" (no topo), escolhendo antes o periodo (padrao 30 dias). Baixa um
+arquivo monitor-tokens-resumo-AAAA-MM-DD-30d.json so com numeros agregados: sem titulos de
+sessao, projetos, caminhos, ids ou conteudo de mensagens. Envie esse arquivo a quem pediu.
+
+Privacidade
+-----------
+- Tudo roda e fica na sua maquina. O servidor escuta so em 127.0.0.1; nada e enviado a lugar nenhum.
+- O painel mostra titulos de sessoes e nomes de projetos, entao nao compartilhe prints sem revisar.
+- O cache fica na pasta .cache ao lado do programa; apague-a quando quiser.
+
+Limites
+-------
+- Os logs nao trazem o limite do seu plano. Informe o seu limite (US$) no campo da janela de 5h.
+- Precos em pricing.json (US$ por milhao de tokens): Sonnet 5.5 calibrado com o custo registrado;
+  Haiku 5.5 e Opus 5.5 pela tabela oficial. Confira na aba Calibracao.
+- Se a pasta de historico for outra:  set CLAUDE_PROJECTS_DIR=C:\caminho\projects  antes de iniciar.
