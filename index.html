@@ -139,7 +139,7 @@ function limitesPlano(){
   const R=D.rateLimits;
   const jan=(nome,w)=>w?`<div class="card kpi"><div class="v ${w.used_percentage>=90?'bad':w.used_percentage>=70?'warn':''}">${Math.round(w.used_percentage)}%</div><div class="l">${nome} · reinicia ${new Date(w.resets_at*1000).toLocaleString('pt-BR',{weekday:'short',hour:'2-digit',minute:'2-digit'})}</div></div>`:'';
   if(!R)return `<div class="card" style="margin-top:14px"><h2>Limites do plano</h2><p class="sub">Sem dado oficial. O percentual real dos limites de 5 horas e semanal vem do próprio Claude Code (campo <code>rate_limits</code> da status line, para assinantes Pro/Max/Ultra; para Team/Enterprise a documentação não confirma, e vale o <code>/usage</code>).
-   Para o painel mostrar esse percentual, configure <code>statusline-captura.py</code> como <code>statusLine</code> (veja o LEIA-ME). Enquanto isso, <b>o painel não informa quanto resta do limite semanal nem do de 5 horas</b>.</p></div>`;
+   Para o painel mostrar esse percentual, configure <code>statusline-captura.py</code> como <code>statusLine</code> (veja o README). Enquanto isso, <b>o painel não informa quanto resta do limite semanal nem do de 5 horas</b>.</p></div>`;
   const velho=R.idadeSeg>900;
   return `<div class="grid g4" style="margin-top:14px">${jan('limite de 5 horas (oficial)',R.five_hour)}${jan('limite semanal (oficial)',R.seven_day)}
    ${R.spend_limit?`<div class="card kpi"><div class="v">${Math.round(R.spend_limit.used_percentage)}%</div><div class="l">limite de gasto${R.spend_limit.limit_usd!=null?` · US$ ${(+R.spend_limit.used_usd).toFixed(2)} de ${R.spend_limit.limit_usd} (${R.spend_limit.period||''})`:''}</div></div>`:''}

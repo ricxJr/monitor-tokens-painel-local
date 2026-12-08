@@ -19,7 +19,7 @@ if not defined PY (
 %PY% -m PyInstaller --noconfirm --onefile --name statusline-captura ^
   --workpath build --specpath build --distpath dist "%~dp0statusline-captura.py" || (pause & exit /b 1)
 
-copy /y LEIA-ME.md dist\ >nul
+copy /y README.md dist\ >nul
 if not exist dist\pastas.txt copy /y pastas.txt dist\ >nul
 echo.
 echo Pronto: dist\monitor-tokens.exe  e  dist\statusline-captura.exe
