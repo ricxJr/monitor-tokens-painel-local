@@ -61,8 +61,8 @@ svg text{fill:var(--t2);font-size:11px}
   <nav id="tabs"></nav>
   <span class="sp"></span>
   <select id="range"><option value="1">Hoje</option><option value="7">7 dias</option><option value="30" selected>30 dias</option><option value="90">90 dias</option><option value="0">Tudo</option></select>
-  <a id="expBtn" href="/api/export?dias=30" download><button type="button" title="Resumo só com números (sem títulos de sessão, projetos ou caminhos) para comparar com a equipe">Exportar resumo</button></a>
-  <label class="note" title="Valor pago por pessoa no plano por assento. Os demais valores em US$ do painel são o equivalente na tabela da API.">Assento US$/mês <input id="seatIn" type="number" min="0" step="1" style="width:60px"></label>
+  <a id="expBtn" href="/api/export?dias=30" download><button type="button" title="Resumo anonimizado: só números, sem títulos, projetos, caminhos, nomes de skill/hook/MCP; datas arredondadas para o dia">Exportar resumo</button></a>
+  <label class="note" title="Opcional: valor que você paga por mês pelo assento (o painel não sabe esse valor). Sem ele, o comparativo com o assento não aparece. Os demais valores em US$ do painel são o equivalente na tabela da API.">Assento US$/mês <input id="seatIn" type="number" min="0" step="1" style="width:60px" placeholder="opcional"></label>
   <span class="note" id="fx"></span>
   <span class="note" id="status">carregando…</span>
 </header>
@@ -82,12 +82,12 @@ const fmtD=ms=>new Date(ms).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit
 const fmtMin=m=>m>=60?Math.floor(m/60)+'h'+String(Math.round(m%60)).padStart(2,'0'):Math.round(m)+' min';
 const KIND=[['out','Saída (output)','--s2'],['cr','Cache lido','--s1'],['w1','Cache gravado 1h','--s7'],['w5','Cache gravado 5m','--s4'],['in','Entrada nova','--s3']];
 const TABS=[['geral','Visão geral'],['desp','Desperdício'],['ctx','Contexto'],['sess','Sessões e projetos'],['tool','Ferramentas e MCP'],['skill','Skills e subagentes'],['calib','Calibração']];
-let seat=+(localStorage.mseat||25);
+let seat=+(localStorage.mseat||0);
 let tab=localStorage.mtab||'geral',D=null,sortKey={},limit=JSON.parse(localStorage.mlimit||'{"cost":0}');
 $('#tabs').innerHTML=TABS.map(([k,l])=>`<button data-t="${k}">${l}</button>`).join('');
 $('#tabs').onclick=e=>{const t=e.target.dataset.t;if(t){tab=t;localStorage.mtab=t;render()}};
 $('#range').value=localStorage.mrange||'30';
-$('#seatIn').value=seat;$('#seatIn').onchange=e=>{seat=+e.target.value||0;localStorage.mseat=seat;render()};
+$('#seatIn').value=seat||'';$('#seatIn').onchange=e=>{seat=+e.target.value||0;localStorage.mseat=seat;render()};
 $('#range').onchange=e=>{localStorage.mrange=e.target.value;load()};
 const tip=$('#tip');
 document.addEventListener('mousemove',e=>{const t=e.target.closest('[data-tip]');if(!t){tip.style.display='none';return}
@@ -108,7 +108,7 @@ async function load(){
 function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
   if(!D)return;
-  $('#main').innerHTML=avisoVersao()+({geral,desp,ctx,sess,tool,skill,calib}[tab]||geral)();
+  $('#main').innerHTML=avisoSemPreco()+avisoVersao()+({geral,desp,ctx,sess,tool,skill,calib}[tab]||geral)();
   bind();
 }
 function bind(){
@@ -128,31 +128,49 @@ function barList(rows,key,label,fmt,colorVar='--s1',max=12){
 }
 function legend(items){return '<div class="legend">'+items.map(([n,c])=>`<span><i style="background:var(${c})"></i>${n}</span>`).join('')+'</div>'}
 
+/* ---------- Avisos ---------- */
+function avisoSemPreco(){
+  const m=D.semPreco||[];if(!m.length)return '';
+  return `<div class="card" style="margin-bottom:14px;border-left:4px solid var(--bad)"><h2 class="bad">Custo incompleto: modelo sem preço</h2><p class="sub">O custo destes modelos <b>não está nos totais do painel</b> (nenhum preço é emprestado de outro modelo). Adicione o preço em pricing.json.
+   O valor registrado pelo Claude Code aparece só como referência.</p>`+
+   table('semp',[{k:'model',h:'Modelo'},{k:'msgs',h:'Respostas'},{k:'tok',h:'Tokens',f:fmtN},{k:'registradoUSD',h:'Registrado pelo Claude Code',f:fmtC}],m)+`</div>`;
+}
+function limitesPlano(){
+  const R=D.rateLimits;
+  const jan=(nome,w)=>w?`<div class="card kpi"><div class="v ${w.used_percentage>=90?'bad':w.used_percentage>=70?'warn':''}">${Math.round(w.used_percentage)}%</div><div class="l">${nome} · reinicia ${new Date(w.resets_at*1000).toLocaleString('pt-BR',{weekday:'short',hour:'2-digit',minute:'2-digit'})}</div></div>`:'';
+  if(!R)return `<div class="card" style="margin-top:14px"><h2>Limites do plano</h2><p class="sub">Sem dado oficial. O percentual real dos limites de 5 horas e semanal vem do próprio Claude Code (campo <code>rate_limits</code> da status line, para assinantes Pro/Max/Ultra; para Team/Enterprise a documentação não confirma, e vale o <code>/usage</code>).
+   Para o painel mostrar esse percentual, configure <code>statusline-captura.py</code> como <code>statusLine</code> (veja o LEIA-ME). Enquanto isso, <b>o painel não informa quanto resta do limite semanal nem do de 5 horas</b>.</p></div>`;
+  const velho=R.idadeSeg>900;
+  return `<div class="grid g4" style="margin-top:14px">${jan('limite de 5 horas (oficial)',R.five_hour)}${jan('limite semanal (oficial)',R.seven_day)}
+   ${R.spend_limit?`<div class="card kpi"><div class="v">${Math.round(R.spend_limit.used_percentage)}%</div><div class="l">limite de gasto${R.spend_limit.limit_usd!=null?` · US$ ${(+R.spend_limit.used_usd).toFixed(2)} de ${R.spend_limit.limit_usd} (${R.spend_limit.period||''})`:''}</div></div>`:''}
+   <div class="card" style="grid-column:span 2"><p class="sub" style="margin:0">Fonte: status line do Claude Code (<code>rate_limits</code>), gravada por statusline-captura.py. Dado de ${fmtMin(R.idadeSeg/60)} atrás${velho?' <b class="warn">(desatualizado: o Claude Code só envia depois de uma resposta)</b>':''}. Vale para a conta toda; o consumo em US$ abaixo é só desta máquina.</p></div></div>`;
+}
+
 /* ---------- Visão geral ---------- */
 function planoHtml(eq){
   if(!seat)return '';
   const dias=Math.max(1,(+$('#range').value)||Math.ceil((D.range[1]-D.range[0])/864e5)),real=seat*dias/30,x=real?eq/real:0;
   return `<div class="grid g4" style="margin-top:14px">
-   <div class="card kpi"><div class="v">${fmtK(real)}</div><div class="l">custo real do assento no período (US$ ${seat}/mês × ${dias} dias)</div></div>
+   <div class="card kpi"><div class="v">${fmtK(real)}</div><div class="l">custo do assento informado por você no período (US$ ${seat}/mês × ${dias} dias)</div></div>
    <div class="card kpi"><div class="v ${x>1?'warn':''}">${x.toFixed(1).replace('.',',')}×</div><div class="l">consumo equivalente ÷ custo do assento</div></div>
-   <div class="card" style="grid-column:span 2"><p class="sub" style="margin:0">Plano por assento: o valor pago é fixo por pessoa. O consumo equivalente mede o uso e serve para comparar pessoas, achar desperdício e prever o limite do plano; se houver uso extra habilitado, o que passa do limite é cobrado pela tabela da API.</p></div></div>`;
+   <div class="card" style="grid-column:span 2"><p class="sub" style="margin:0">O valor do assento é o que você informou no topo. O consumo equivalente é o uso valorado na tabela da API: serve para comparar períodos e pessoas e achar desperdício, mas não é o que o plano cobra nem o que ele conta para o limite.</p></div></div>`;
 }
 function geral(){
   const t=D.totals,ab=D.activeBlock,pk=D.peakBlock;
-  const lim=limit.cost>0?limit.cost:(pk?pk.cost:0),limLabel=limit.cost>0?'cota informada':'maior bloco já registrado';
+  const lim=limit.cost>0?limit.cost:0,limLabel='cota informada';
   let blockHtml='<p class="sub">Nenhum bloco de 5h ativo agora (o próximo começa na sua próxima mensagem).</p>';
   if(ab){
     const pct=lim?ab.cost/lim:0,proj=lim?ab.projCost/lim:0;
     const col=pct>.9?'--bad':pct>.7?'--s4':'--s1';
     blockHtml=`<div class="grid g4" style="margin-bottom:10px">
      <div class="kpi"><div class="v">${fmtK(ab.cost)}</div><div class="l">consumo equivalente no bloco · ${fmtN(ab.tok)} tokens (${fmtN(ab.tokIO)} sem cache lido)</div></div>
-     <div class="kpi"><div class="v">${fmtMin(ab.remainingMin)}</div><div class="l">até o bloco virar (${new Date(ab.end).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})})</div></div>
+     <div class="kpi"><div class="v">${fmtMin(ab.remainingMin)}</div><div class="l">até o bloco virar (${new Date(ab.end).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}) · janela estimada pelas mensagens desta máquina</div></div>
      <div class="kpi"><div class="v">${fmtK(ab.recentCostPerMin*60,'/h')}</div><div class="l">ritmo da última hora · ${fmtN(ab.recentTokPerMin*60)} tok/h</div></div>
-     <div class="kpi"><div class="v ${proj>1?'bad':proj>.8?'warn':''}">${fmtC(ab.projCost)}</div><div class="l">projeção ao fim do bloco, mantido o ritmo (acima de 100% da cota = bloqueio até virar)</div></div></div>
-     <div class="gauge" data-tip="${fmtC(ab.cost)} de ${fmtC(lim)} (${limLabel})"><div style="width:${Math.min(pct,1)*100}%;background:var(${col})"></div></div>
-     <p class="sub" style="margin-top:6px">${fmtP(pct)} do ${limLabel} (${fmtC(lim)}); projeção ${fmtP(proj)}.
-       Cota do bloco (equivalente US$): <input id="limitIn" type="number" min="0" step="1" style="width:80px" value="${limit.cost||''}" placeholder="auto">
-       <span class="note">Plano por assento sem uso extra: ao bater a cota de 5 h o Claude para até o bloco virar; não há cobrança a mais. A cota não aparece nos logs: quando bater o limite, anote o consumo do bloco e informe aqui.</span></p>`;
+     <div class="kpi"><div class="v ${proj>1?'bad':proj>.8?'warn':''}">${fmtC(ab.projCost)}</div><div class="l">projeção ao fim do bloco, se o ritmo da última hora continuar${lim?` (${fmtP(proj)} da cota informada)`:''}</div></div></div>
+     ${lim?`<div class="gauge" data-tip="${fmtC(ab.cost)} de ${fmtC(lim)} (${limLabel})"><div style="width:${Math.min(pct,1)*100}%;background:var(${col})"></div></div>
+     <p class="sub" style="margin-top:6px">${fmtP(pct)} da cota informada (${fmtC(lim)}).</p>`:''}
+     <p class="sub" style="margin-top:6px">Cota do bloco (equivalente US$, opcional): <input id="limitIn" type="number" min="0" step="1" style="width:80px" value="${limit.cost||''}" placeholder="sem cota">
+       <span class="note">O painel <b>não sabe</b> o limite do seu plano: ele não está nos logs e o custo em dólar da API não é como o plano conta o uso. Sem cota informada não há percentual. Para o percentual real, use o quadro "Limites do plano" abaixo ou o /usage do Claude Code. ${pk?`Maior bloco já visto nesta máquina: ${fmtC(pk.cost)} (só referência, não é limite).`:''}</span></p>`;
   }
   const totKind=D.costByKind,tk=Object.values(totKind).reduce((a,b)=>a+b,0)||1;
   const stack=KIND.map(([k,n,c])=>`<div style="flex:${totKind[k]||0};background:var(${c})" data-tip="${n}: ${fmtC(totKind[k]||0)} (${fmtP((totKind[k]||0)/tk)})"></div>`).join('');
@@ -162,19 +180,19 @@ function geral(){
    <div class="card kpi"><div class="v">${fmtP(D.cacheHit)}</div><div class="l">do prompt veio do cache (leitura)</div></div>
    <div class="card kpi"><div class="v">${(t.msgs||0).toLocaleString('pt-BR')}</div><div class="l">respostas do modelo · ${D.sessionCount} sessões</div></div></div>
   ${planoHtml(t.cost||0)}
-  <div class="card" style="margin-top:14px"><h2>Cota de 5 horas (ao vivo)</h2>${blockHtml}</div>
+  ${limitesPlano()}
+  <div class="card" style="margin-top:14px"><h2>Consumo no bloco de 5 horas (estimado)</h2>${blockHtml}</div>
   <div class="card" style="margin-top:14px"><h2>O que está pagando a conta</h2><p class="sub">Custo por tipo de token no período. Cache lido é barato por token, mas o volume faz dele um dos maiores itens.</p>
    <div class="stack">${stack}</div>${legend(KIND.map(([k,n,c])=>[`${n} · ${fmtC(totKind[k]||0)}`,c]))}</div>
   <div class="grid g2" style="margin-top:14px">
    <div class="card"><h2>Custo por dia</h2><p class="sub">Dia no seu fuso. Passe o mouse nas colunas.</p>${dailyChart()}</div>
-   <div class="card"><h2>Blocos de 5h recentes</h2><p class="sub">Linha tracejada = ${limLabel}.</p>${blocksChart(lim)}</div>
+   <div class="card"><h2>Blocos de 5h recentes</h2><p class="sub">${lim?'Linha tracejada = cota informada.':'Sem cota informada, não há linha de limite.'}</p>${blocksChart(lim)}</div>
    <div class="card"><h2>Quando você consome</h2><p class="sub">Custo por dia da semana × hora (fuso local, últimos dados do período).</p>${heatmap()}</div>
    <div class="card"><h2>Turnos mais caros</h2><p class="sub">Uma única resposta. "Regravação" = o contexto inteiro foi gravado no cache de novo; "leitura" = contexto grande relido.</p>
     ${table('exp',[{k:'ts',h:'Quando',f:v=>fmtD(v)},{k:'title',h:'Sessão'},{k:'ctx',h:'Contexto',f:fmtN},{k:'rw',h:'Tipo',f:v=>v?'<span class="warn" data-tip="A resposta gravou o contexto inteiro no cache de novo (pausa longa, compactação ou troca de modelo)">regravação</span>':'leitura'},{k:'cost',h:'Custo',f:fmtC}],D.expensive.slice(0,8),r=>`class="click" data-sid="${r.sid}"`)}</div>
    <div class="card"><h2>Por modelo</h2>${barList(D.byModel,'cost',r=>r.key,fmtC,'--s1')}</div>
    <div class="card"><h2>Por origem / esforço</h2>${barList(D.byEntry,'cost',r=>'origem: '+r.key,fmtC,'--s3',5)}<div style="height:10px"></div>${barList(D.byEffort,'cost',r=>'esforço: '+r.key,fmtC,'--s7',5)}</div>
-  </div>
-  ${D.unknownModels.length?`<p class="warn">Modelos sem preço em pricing.json (usando o do Sonnet): ${D.unknownModels.join(', ')}</p>`:''}`;
+  </div>`;
 }
 function dailyChart(){
   const frm=D.range[0],byDay={};
@@ -242,7 +260,7 @@ function desp(){
     ${D.compactacoes.porGatilho.map(g=>`<div class="pill" style="margin:0 6px 8px 0">${g.trigger==='auto'?'automáticas':g.trigger==='manual'?'manuais':esc(g.trigger)}: <b>${g.n}</b> · antes ${fmtN(g.preMedio)} → depois ${fmtN(g.postMedio)} (média)</div>`).join('')||'<p class="note">Nenhuma compactação no período.</p>'}`+
     table('cmp',[{k:'ts',h:'Quando',f:fmtD},{k:'title',h:'Sessão'},{k:'trigger',h:'Tipo',f:v=>v==='auto'?'<span class="warn">automática</span>':v==='manual'?'manual':esc(v)},{k:'pre',h:'Antes',f:fmtN},{k:'post',h:'Depois',f:fmtN}],D.compactacoes.lista.slice(0,15),r=>`class="click" data-sid="${r.id}"`)+`</div>
   </div>
-  <p class="note">"Exportar resumo" (no topo) baixa um JSON só com números do período escolhido (sem títulos, projetos, caminhos ou ids de sessão), para comparar o consumo entre pessoas da equipe.</p>`;
+  <p class="note">"Exportar resumo" (no topo) baixa um JSON anonimizado do período escolhido: só números, sem títulos, projetos, caminhos, ids, nomes de skill/hook/MCP; datas arredondadas para o dia.</p>`;
 }
 
 /* ---------- Contexto ---------- */
@@ -340,25 +358,35 @@ function avisoVersao(){
 
 /* ---------- Calibração ---------- */
 function calib(){
-  const P=D.pricing;
+  const P=D.pricing,T=D.pricingTiers||{},tol=D.calTolerancia||.03,tolS=D.calTolerSoma||.10,S=D.pricingSources||{};
+  const cal=Object.fromEntries(D.calibration.map(c=>[c.model,c]));
+  const sit=m=>{const c=cal[m];return c&&c.situacao?c.situacao:'sem dados'};
   return `<div class="card"><h2>Preços usados (US$ por milhão de tokens)</h2>`+
-   table('pr',[{k:'m',h:'Modelo'},{k:'in',h:'Entrada'},{k:'out',h:'Saída'},{k:'cr',h:'Cache lido'},{k:'w5',h:'Cache 5m'},{k:'w1',h:'Cache 1h'},{k:'note',h:'Situação'}],
-    Object.entries(P).map(([m,p])=>({m,...p,note:D.pricingNotes[m]||''})))+
-   `<p class="note">Edite pricing.json e recarregue; os preços se aplicam a todo o histórico.</p></div>
-  <div class="card" style="margin-top:14px"><h2>Calculado × registrado pelo Claude Code</h2>
-   <p class="sub">O Claude Code grava um custo acumulado por sessão. Aqui comparo com o meu cálculo para as mesmas sessões. Diferenças acima de ~10% costumam vir de sessões retomadas (o contador do Claude Code reinicia) ou de preço do modelo desatualizado.</p>`+
+   table('pr',[{k:'m',h:'Modelo'},{k:'in',h:'Entrada'},{k:'out',h:'Saída'},{k:'cr',h:'Cache lido'},{k:'w5',h:'Cache 5m'},{k:'w1',h:'Cache 1h'},{k:'faixa',h:'Tarifa por faixa'},
+     {k:'conf',h:'Conferência (calculada)',f:v=>`<span class="${v==='ok'?'good':'warn'}">${esc(v)}</span>`},{k:'fonte',h:'Fonte'}],
+    Object.entries(P).map(([m,p])=>({m,...p,faixa:T[m]?`prompt acima de ${fmtN(T[m].above)}: ${T[m].mult}× em tudo`:'—',conf:sit(m),fonte:S[m]||''})))+
+   `<p class="note">${esc(S.unit||'')} A coluna "Conferência" é calculada agora, com os dados desta máquina (veja a tabela sessão a sessão abaixo); ela não é texto fixo. Edite pricing.json e recarregue: os preços se aplicam a todo o histórico.</p></div>
+  <div class="card" style="margin-top:14px"><h2>Calculado × registrado pelo Claude Code (soma)</h2>
+   <p class="sub">O Claude Code grava um custo acumulado por sessão. Aqui comparo a soma com o meu cálculo para as mesmas sessões e modelos. Aqui a diferença mistura erro de preço com sessão retomada ou bifurcada (o contador do Claude Code reinicia; a mesma resposta aparece em duas sessões), por isso o alerta só acima de ${(tolS*100).toFixed(0)}%. Para isolar o preço, veja a conferência sessão a sessão abaixo.</p>`+
    table('cal',[{k:'model',h:'Modelo'},{k:'sessions',h:'Sessões'},{k:'recorded',h:'Registrado',f:fmtC},{k:'computed',h:'Calculado',f:fmtC},
-    {k:'diff',h:'Diferença',f:(v)=>`<span class="${Math.abs(v)>.1?'warn':'good'}">${(v*100).toFixed(1)}%</span>`}],
+    {k:'diff',h:'Diferença',f:(v)=>`<span class="${Math.abs(v)>tolS?'warn':'good'}">${(v*100).toFixed(1)}%</span>`}],
     D.calibration.map(c=>({...c,diff:c.recorded?(c.computed-c.recorded)/c.recorded:0})))+
    `</div>
   <div class="card" style="margin-top:14px"><h2>Conferência sessão a sessão</h2>
-   <p class="sub">Erro do preço atual em cada sessão, contra o custo que o Claude Code gravou. Mediana até 3% é ok. Quando diverge, aparece o preço que melhor explica o registrado. <b>Só relatório:</b> nada é gravado no pricing.json; se quiser adotar, edite o arquivo.</p>`+
+   <p class="sub">Erro do custo em cada sessão, contra o que o Claude Code gravou. Mediana até ${(tol*100).toFixed(0)}% é "ok". O método depende do modelo (coluna Método): o de tokens registrados isola o preço; o de respostas, usado só nos modelos com tarifa por faixa, também sofre com sessão retomada. <b>Só relatório:</b> o painel não sugere nem grava preço; se divergir, investigue (faixa, modelo sem preço, sessão retomada) e edite o pricing.json à mão.</p>`+
    table('cals',[{k:'model',h:'Modelo'},{k:'amostras',h:'Sessões'},{k:'erroMediano',h:'Erro mediano',f:v=>v==null?'—':fmtP(v)},{k:'erroP90',h:'Erro P90',f:v=>v==null?'—':fmtP(v)},
-    {k:'situacao',h:'Situação',f:v=>`<span class="${v==='ok'?'good':'warn'}">${esc(v||'—')}</span>`},
-    {k:'sug',h:'Sugerido (entrada / saída)',f:v=>v||'—'}],
-    D.calibration.filter(c=>c.amostras).map(c=>({...c,sug:c.situacao==='divergente'&&c.sugerido?c.sugerido.in+' / '+c.sugerido.out+' (erro '+fmtP(c.sugeridoMediano)+')':''})))+
+    {k:'metodo',h:'Método'},{k:'situacao',h:'Situação',f:v=>`<span class="${v==='ok'?'good':'warn'}">${esc(v||'—')}</span>`}],
+    D.calibration.filter(c=>c.situacao))+
    `</div><div class="card" style="margin-top:14px"><h2>Sobre os dados</h2><p class="note">${D.files} arquivos de transcript, ${D.messages.toLocaleString('pt-BR')} respostas únicas (as repetidas por bloco de conteúdo são descartadas). Última leitura incremental: ${D.scanSeconds.toFixed(2)}s.
+   ${dadosInfo()}
    Tudo é lido localmente; nada sai desta máquina. O painel contém nomes de sessões e projetos, então não o compartilhe sem revisar.</p></div>`;
+}
+function dadosInfo(){
+  const I=D.dados||{},out=[];
+  if(I.arquivados)out.push(`${I.arquivados} arquivos já não existem no disco (o Claude Code apaga transcritos antigos, ou vieram de outra máquina): o histórico deles foi <b>mantido</b> no cache e continua nas somas.`);
+  if(I.maquinas&&I.maquinas.length)out.push(`Histórico de outras máquinas lido de pastas.txt: ${I.maquinas.map(esc).join(', ')} (as somas juntam todas as máquinas).`);
+  if(I.pastasAusentes&&I.pastasAusentes.length)out.push(`<span class="warn">Pasta não encontrada em pastas.txt: ${I.pastasAusentes.map(esc).join(', ')}.</span>`);
+  return out.join(' ');
 }
 
 load();setInterval(load,10000);

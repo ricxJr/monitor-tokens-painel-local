@@ -13,6 +13,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECTS = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "projects")
 CACHE_PATH = os.path.join(HERE, ".cache", "cache.json")
+PASTAS_PATH = os.path.join(HERE, "pastas.txt")
+RATE_PATH = os.path.join(HERE, ".cache", "rate_limits.json")
 CACHE_VERSION = 4
 BLOCK_MS = 5 * 3600 * 1000
 CHARS_PER_TOKEN = 3.6  # estimativa para tamanho de tool_result (JSON/pt-BR)
@@ -29,11 +31,26 @@ def modelo_base(model):
     return re.sub(r"-\d{8}$", "", m)
 
 
-def price_for(model):
-    p = PRICING["models"].get(modelo_base(model))
-    if p:
-        return p, True
-    return PRICING["models"][PRICING["fallback"]], False
+SEM_PRECO = {"in": 0.0, "out": 0.0, "cr": 0.0, "w5": 0.0, "w1": 0.0}
+
+
+def price_for(model, ctx=0):
+    """(preço, conhecido). Modelo fora do pricing.json devolve preço zero e conhecido=False: o custo dele
+    fica de fora e é sinalizado, nunca estimado com o preço de outro modelo. Se o modelo tem tarifa por
+    tamanho de prompt (ex.: Haiku 5.5 acima de 100 mil tokens), `ctx` (entrada + cache lido + cache gravado
+    da resposta) escolhe a faixa; a requisição inteira paga o preço da faixa."""
+    base = modelo_base(model)
+    p = PRICING["models"].get(base)
+    if not p:
+        return SEM_PRECO, False
+    t = (PRICING.get("tiers") or {}).get(base)
+    if t and ctx > t["above"]:
+        return {k: v * t["mult"] for k, v in p.items()}, True
+    return p, True
+
+
+def ctx_de(r):
+    return r["i"] + r["cr"] + r["w5"] + r["w1"]
 
 
 # ----------------------------------------------------------------------------- parsing
@@ -293,6 +310,33 @@ def ingest_line(st, line):
                            cm.get("trigger") or "?", cm.get("preTokens") or 0, cm.get("postTokens") or 0])
 
 
+def ler_pastas():
+    """[(rótulo, pasta)] de pastas.txt (histórico copiado de OUTRAS máquinas), mais a desta máquina.
+    A desta máquina não tem prefixo na chave do cache (compatível com caches antigos); as outras usam "@Nome/"."""
+    out = [("", PROJECTS)]
+    try:
+        with open(PASTAS_PATH, encoding="utf-8-sig") as fh:
+            for ln in fh:
+                ln = ln.strip()
+                if not ln or ln.startswith("#") or "=" not in ln:
+                    continue
+                nome, _, pasta = ln.partition("=")
+                nome, pasta = nome.strip().replace("/", "-").replace("@", ""), pasta.strip().strip('"')
+                if nome and pasta:
+                    out.append((nome, pasta))
+    except OSError:
+        pass
+    return out
+
+
+def sid_da_chave(key):
+    """Id da sessão a partir da chave do cache ("[@Máquina/]projeto/<sessão>.jsonl" ou ".../<sessão>/subagents/x.jsonl")."""
+    if key.startswith("@"):
+        key = key.split("/", 1)[1] if "/" in key else key
+    parts = key.split("/")
+    return parts[1].split(".")[0] if len(parts) > 1 else key
+
+
 class Store:
     def __init__(self):
         self.lock = threading.Lock()
@@ -325,11 +369,17 @@ class Store:
             t0 = time.time()
             changed = False
             seen = set()
-            paths = glob.glob(os.path.join(PROJECTS, "**", "*.jsonl"), recursive=True)
+            paths = []
+            self.pastas_ausentes = []
+            for rot, base in ler_pastas():
+                achados = glob.glob(os.path.join(base, "**", "*.jsonl"), recursive=True)
+                if not achados and rot and not os.path.isdir(base):
+                    self.pastas_ausentes.append(rot)
+                prefixo = f"@{rot}/" if rot else ""
+                paths += [(p, prefixo + os.path.relpath(p, base).replace(os.sep, "/")) for p in achados]
             self.prog = [0, len(paths)]
-            for n, path in enumerate(paths):
+            for n, (path, key) in enumerate(paths):
                 self.prog[0] = n + 1
-                key = os.path.relpath(path, PROJECTS).replace(os.sep, "/")
                 seen.add(key)
                 path = longo(path)
                 try:
@@ -337,6 +387,8 @@ class Store:
                 except OSError:
                     continue
                 st = self.files.get(key)
+                if st and st.pop("gone", None):
+                    changed = True
                 if st and st["size"] == size:
                     continue
                 if not st or size < st["off"]:
@@ -352,14 +404,22 @@ class Store:
                         ingest_line(st, line)
                 st["off"], st["size"] = pos, size
                 changed = True
-            for k in list(self.files):
-                if k not in seen:
-                    del self.files[k]
+            # arquivo que sumiu do disco (o Claude Code apaga transcritos antigos; o histórico pode ter vindo de
+            # outra máquina) NÃO é apagado do cache: fica marcado como arquivado e continua nas somas.
+            for k, st in self.files.items():
+                if k not in seen and not st.get("gone"):
+                    st["gone"] = True
                     changed = True
             if changed:
                 self._save()
             self.last_scan = time.time()
             self.scan_seconds = self.last_scan - t0
+
+    def info(self):
+        with self.lock:
+            return {"arquivados": sum(1 for st in self.files.values() if st.get("gone")),
+                    "maquinas": sorted({k.split("/", 1)[0][1:] for k in self.files if k.startswith("@")}),
+                    "pastasAusentes": list(getattr(self, "pastas_ausentes", []))}
 
     def snapshot(self):
         with self.lock:
@@ -373,7 +433,7 @@ class Store:
                         seen = {t[0] for t in o["tools"]}
                         o["tools"] = o["tools"] + [t for t in r["tools"] if t[0] not in seen]
                 res.update(st["res"])
-                sid = key.split("/")[1].split(".")[0] if key.count("/") >= 1 else key
+                sid = sid_da_chave(key)
                 if st["title"]:
                     titles[sid] = st["title"]
                 if st["cost"]:
@@ -391,7 +451,7 @@ STORE = Store()
 
 # ----------------------------------------------------------------------------- aggregation
 def msg_cost(r):
-    p, _ = price_for(r["model"])
+    p, _ = price_for(r["model"], ctx_de(r))
     parts = {
         "in": r["i"] * p["in"] / 1e6, "out": r["o"] * p["out"] / 1e6, "cr": r["cr"] * p["cr"] / 1e6,
         "w5": r["w5"] * p["w5"] / 1e6, "w1": r["w1"] * p["w1"] / 1e6,
@@ -541,6 +601,28 @@ def get_fx():
 
 
 
+def rate_limits():
+    """Limites do plano como o PRÓPRIO Claude Code informa, via status line (`rate_limits.five_hour` / `seven_day` /
+    `spend_limit`). O painel não calcula nem estima isso: quem grava o arquivo é statusline-captura.py, que
+    precisa estar configurado como statusLine. Sem o arquivo, sem a informação: devolve None.
+    Só existe para quem a doc do Claude Code diz (assinantes Pro/Max/Ultra ou gateway com limite de gasto);
+    para Team/Enterprise a doc não confirma, e o /usage do Claude Code é a fonte."""
+    try:
+        with open(RATE_PATH, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    now = time.time()
+    out = {"at": d.get("at") or 0}
+    out["idadeSeg"] = max(now - out["at"], 0)
+    for k in ("five_hour", "seven_day", "spend_limit"):
+        w = d.get(k)
+        # como na doc: a janela some quando o resets_at passa
+        if isinstance(w, dict) and w.get("used_percentage") is not None and (w.get("resets_at") or 0) > now:
+            out[k] = w
+    return out if any(k in out for k in ("five_hour", "seven_day", "spend_limit")) else None
+
+
 VERSAO_MINIMA = (2, 1, 334)  # abaixo disso o Opus 5.5 não compacta em ~367k e a sessão cresce até 1M
 ROTULO_EN = {"claude-vscode": "VS Code", "claude-desktop": "Desktop", "cli": "Terminal", "sdk-cli": "SDK / claude -p"}
 JANELA_AVISO_MS = 14 * 86400000  # só avisa versão antiga de interface usada nos últimos 14 dias
@@ -567,50 +649,54 @@ def env_info(recs):
     return {"interfaces": out, "minima": ".".join(map(str, VERSAO_MINIMA))}
 
 
-CAL_RATIOS = [(o, c, 1.25, w) for o in (4, 5, 6) for c in (0.05, 0.1, 0.2) for w in (1.6, 2, 2.5)]
-FIELDS = ("in", "out", "cr", "w5", "w1")
-CAL_TOLERANCIA = 0.03
+CAL_TOLERANCIA = 0.03   # conferência de preço (mediana por sessão)
+CAL_TOLER_SOMA = 0.10   # soma calculada x registrada: sessões retomadas/bifurcadas geram diferença que não é de preço
 
 
-def _erros(rows, p):
-    e = sorted(abs((r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3] * p[3] + r[4] * p[4]) / 1e6 - r[5]) / r[5] for r in rows)
-    return e[len(e) // 2], e[int(len(e) * 0.9)]
+def _mediana_p90(es):
+    es = sorted(es)
+    return es[len(es) // 2], es[int(len(es) * 0.9)]
 
 
-def calibracao_sessoes(costs):
-    """Confere a tabela de preços sessão a sessão contra o custo gravado pelo Claude Code.
-    Só relatório: nunca grava no pricing.json. Sessões sem a divisão cache 5m/1h ficam de fora."""
-    rows = collections.defaultdict(list)
+def calibracao_sessoes(costs, rec_by_sid_model, comp_by_sid_model):
+    """Confere o preço contra o custo que o Claude Code gravou, sessão a sessão. Só relatório: nada é ajustado
+    nem gravado, e não há preço "sugerido" (ajustar preço para bater com o registrado esconde erro de modelo).
+    - método "tokens registrados x preço": usa os tokens que o próprio Claude Code gravou por sessão e modelo;
+      isola o erro de PREÇO (não depende de como o painel atribui as respostas às sessões);
+    - método "respostas": só para modelos com tarifa por faixa de prompt (ex.: Haiku 5.5), que exigem o
+      tamanho de cada requisição; usa o custo calculado resposta a resposta, e por isso sessões retomadas
+      ou bifurcadas também entram como erro."""
+    tiers = PRICING.get("tiers") or {}
+    por_preco = collections.defaultdict(list)
     for c in costs.values():
         for m, u in c["models"].items():
+            base = modelo_base(m)
+            if base in tiers or base not in PRICING["models"]:
+                continue
             if "cacheCreationEphemeral1hInputTokens" in u and u.get("costUSD", 0) > 0.005:
-                rows[modelo_base(m)].append((u.get("inputTokens", 0), u.get("outputTokens", 0), u.get("cacheReadInputTokens", 0),
-                                             u.get("cacheCreationEphemeral5mInputTokens", 0), u.get("cacheCreationEphemeral1hInputTokens", 0), u["costUSD"]))
+                p = PRICING["models"][base]
+                calc = (u.get("inputTokens", 0) * p["in"] + u.get("outputTokens", 0) * p["out"] + u.get("cacheReadInputTokens", 0) * p["cr"]
+                        + u.get("cacheCreationEphemeral5mInputTokens", 0) * p["w5"] + u.get("cacheCreationEphemeral1hInputTokens", 0) * p["w1"]) / 1e6
+                por_preco[base].append(abs(calc - u["costUSD"]) / u["costUSD"])
+    por_resposta = collections.defaultdict(list)
+    registradas = collections.Counter()
+    for (sid, m), rec in rec_by_sid_model.items():
+        if rec > 0.005:
+            registradas[m] += 1
+            if m in tiers:
+                por_resposta[m].append(abs(comp_by_sid_model.get((sid, m), 0.0) - rec) / rec)
     out = {}
-    for m, rs in rows.items():
-        cur = PRICING["models"].get(m)
-        e = {"amostras": len(rs)}
-        if cur:
-            e["erroMediano"], e["erroP90"] = _erros(rs, [cur[k] for k in FIELDS])
-        if len(rs) >= 5 and sum(r[5] for r in rs) >= 0.1:
-            best = None
-            for o, c, w5, w1 in CAL_RATIOS:
-                base = sum(r[5] for r in rs) / sum(r[0] + o * r[1] + c * r[2] + w5 * r[3] + w1 * r[4] for r in rs) * 1e6
-                pr = [round(base, 4), round(base * o, 4), round(base * c, 4), round(base * w5, 4), round(base * w1, 4)]
-                med, p90 = _erros(rs, pr)
-                if best is None or p90 < best[0]:
-                    best = (p90, med, pr)
-            e["sugerido"] = dict(zip(FIELDS, best[2]))
-            e["sugeridoMediano"], e["sugeridoP90"] = best[1], best[0]
-        if not cur:
-            e["situacao"] = "sem preço"
-        elif "erroMediano" not in e:
-            e["situacao"] = "sem dados"
-        elif e["erroMediano"] <= CAL_TOLERANCIA:
-            e["situacao"] = "ok"
-        else:
-            e["situacao"] = "divergente"
-        out[m] = e
+    for m in registradas:
+        if m not in PRICING["models"]:
+            out[m] = {"amostras": registradas[m], "situacao": "sem preço", "metodo": "—"}
+            continue
+        es, metodo = (por_resposta[m], "respostas (com faixa de prompt)") if m in tiers else (por_preco[m], "tokens registrados × preço")
+        if not es:
+            out[m] = {"amostras": 0, "situacao": "sem dados", "metodo": metodo}
+            continue
+        med, p90 = _mediana_p90(es)
+        out[m] = {"amostras": len(es), "erroMediano": med, "erroP90": p90, "metodo": metodo,
+                  "situacao": "ok" if med <= CAL_TOLERANCIA else "divergente"}
     return out
 
 
@@ -720,7 +806,7 @@ def aggregate(frm=0, to=None):
             vistos = {}
             for j, r in enumerate(seg):
                 dentro = frm <= r["ts"] < to
-                p, _ = price_for(r["model"])
+                p, _ = price_for(r["model"], ctx_de(r))  # faixa da resposta que emitiu a chamada (aproximação)
                 after = len(seg) - 1 - j
                 for tt in r["tools"]:
                     tid, name, extra = tt[0], tt[1], tt[2]
@@ -793,7 +879,7 @@ def aggregate(frm=0, to=None):
             r = msgs[j]
             if not (frm <= r["ts"] < to) or not regravou(r):
                 continue
-            p, _ = price_for(r["model"])
+            p, _ = price_for(r["model"], ctx_de(r))
             custo = (r["w1"] * p["w1"] + r["w5"] * p["w5"]) / 1e6
             gap = (r["ts"] - msgs[j - 1]["ts"]) / 60000
             causa = causa_regravacao(gap, j in inicios)
@@ -812,7 +898,7 @@ def aggregate(frm=0, to=None):
         if ctx_volta < 100000 or parada_min > 7 * 24 * 60 or limpa:
             continue
         ttl = 60 if any(x["w1"] for x in msgs[-20:]) else 5
-        p, _ = price_for(ult["model"])
+        p, _ = price_for(ult["model"], ctx_volta)
         paradas.append({"id": sid, "title": titles.get(sid) or sid[:8], "project": project_label(cwds.get(sid)),
                         "last": ult["ts"], "paradaMin": parada_min, "ctx": ctx_volta, "ttl": ttl,
                         "quente": parada_min < ttl, "minRestantes": max(ttl - parada_min, 0),
@@ -860,7 +946,8 @@ def aggregate(frm=0, to=None):
         j = bisect.bisect_left(tss, ts)
         if j >= len(tss) or not (frm <= tss[j] < to):
             return None
-        p, _ = price_for(threads[(sid, ag or "")][j]["model"])
+        mj = threads[(sid, ag or "")][j]
+        p, _ = price_for(mj["model"], ctx_de(mj))
         return tok * (p["w1"] if u1s[j] else p["w5"]) / 1e6 + tok * (ends[j] - j - 1) * p["cr"] / 1e6
 
     inj_cat = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "cost": 0.0})
@@ -959,13 +1046,25 @@ def aggregate(frm=0, to=None):
     for (sid, m), rec in rec_by_sid_model.items():
         e = calib[m]
         e["recorded"] += rec; e["computed"] += comp_by_sid_model.get((sid, m), 0); e["sessions"] += 1
-    for m, e in calibracao_sessoes(costs).items():
+    for m, e in calibracao_sessoes(costs, rec_by_sid_model, comp_by_sid_model).items():
         calib[m].update(e)
+
+    # modelos sem preço: custo fora do total; mostra o que o Claude Code registrou, só como referência
+    sem_preco = {}
+    for r in recs:
+        if not price_for(r["model"])[1]:
+            e = sem_preco.setdefault(modelo_base(r["model"]), {"model": modelo_base(r["model"]), "msgs": 0, "tok": 0, "registradoUSD": 0.0})
+            e["msgs"] += 1
+            e["tok"] += r["i"] + r["o"] + r["cr"] + r["w5"] + r["w1"]
+    for (sid, m), rec in rec_by_sid_model.items():
+        if m in sem_preco:
+            sem_preco[m]["registradoUSD"] += rec
 
     cache_den = tot["cr"] + tot["i"] + tot["w5"] + tot["w1"]
     return {
         "generatedAt": now, "range": [frm, to], "files": nfiles, "messages": len(recs), "scanSeconds": STORE.scan_seconds,
-        "unknownModels": unknown_models, "charsPerToken": CHARS_PER_TOKEN,
+        "unknownModels": unknown_models, "semPreco": sorted(sem_preco.values(), key=lambda x: -x["registradoUSD"]),
+        "calTolerancia": CAL_TOLERANCIA, "calTolerSoma": CAL_TOLER_SOMA, "charsPerToken": CHARS_PER_TOKEN,
         "totals": dict(tot), "costByKind": dict(kind_cost), "cacheHit": tot["cr"] / cache_den if cache_den else 0,
         "byModel": plain(by_model), "byProject": plain(by_proj), "byEntry": plain(by_entry), "byEffort": plain(by_eff),
         "sessions": sess_rows[:200], "sessionCount": len(sess_rows), "skills": skills, "agents": agents,
@@ -974,7 +1073,9 @@ def aggregate(frm=0, to=None):
         "expensive": exp_rows, "calibration": [dict(model=m, **v) for m, v in calib.items()],
         "faixasContexto": [faixas[n] for _, _, n in FAIXAS_CTX], "regravacoes": regravacoes, "sessoesParadas": paradas,
         "releituras": releituras, "injetado": injetado, "imagens": imagens, "piso": piso, "compactacoes": compactacoes,
-        "pricing": PRICING["models"], "pricingNotes": PRICING.get("notes", {}), "env": env_info(recs), "fx": get_fx(),
+        "pricing": PRICING["models"], "pricingTiers": PRICING.get("tiers", {}), "pricingSources": PRICING.get("sources", {}),
+        "env": env_info(recs), "fx": get_fx(), "rateLimits": rate_limits(),
+        "dados": STORE.info(),
     }
 
 
@@ -998,26 +1099,75 @@ def session_detail(sid):
     return {"id": sid, "title": titles.get(sid) or sid[:8], "project": project_label(cwds.get(sid)), "turns": turns, "mainTurns": len(main)}
 
 
+DIA_MS = 86400000
+CHAVES_TEMPO = ("ts", "first", "last", "start", "end")
+AGENTES_NATIVOS = {"general-purpose", "Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch", "fork"}
+
+
+def _dia(ms):
+    return ms // DIA_MS * DIA_MS if isinstance(ms, (int, float)) and ms else ms
+
+
+def _sem_hora(x):
+    """Arredonda para o dia (UTC) todo carimbo de tempo da estrutura: o horário exato de cada resposta, bloco
+    ou sessão revela a rotina de trabalho de quem exporta."""
+    if isinstance(x, dict):
+        return {k: (_dia(v) if k in CHAVES_TEMPO and isinstance(v, (int, float)) else _sem_hora(v)) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_sem_hora(i) for i in x]
+    return x
+
+
+def _soma(rows, campos):
+    return {c: sum(r.get(c, 0) for r in rows) for c in campos}
+
+
 def export_summary(days=30):
-    """Resumo para compartilhar: só números agregados. Sem títulos de sessão, nomes de projeto,
-    caminhos, ids de sessão ou conteúdo de mensagens."""
+    """Resumo para compartilhar: números agregados e anonimizados. Sai SEM: títulos de sessão, nomes de projeto,
+    caminhos, ids de sessão, conteúdo de mensagens, nomes de skill, de hook, de servidor MCP e de ferramenta MCP,
+    e sem horário exato (tudo arredondado para o dia). Ficam os nomes de modelo, de ferramenta nativa e de
+    subagente nativo. Os servidores MCP saem como "MCP #1, #2..." na ordem do custo."""
     now = int(time.time() * 1000)
     d = aggregate(now - days * 864e5 if days else 0)
-    keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "skills", "agents", "tools", "families",
-            "blocks", "activeBlock", "peakBlock", "calibration", "pricing", "pricingNotes", "unknownModels",
-            "charsPerToken", "messages", "range", "sessionCount")
+    keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "blocks", "activeBlock", "peakBlock",
+            "calibration", "pricing", "pricingTiers", "unknownModels", "semPreco", "charsPerToken", "messages", "range", "sessionCount")
     out = {k: d[k] for k in keep}
-    out["schema"] = 1
+    out["schema"] = 2
     out["generatedAt"] = now
     out["periodDays"] = days
+    # linha do tempo: um ponto por dia (UTC), não por hora
     cut = (now - 120 * 864e5) // 3600000
-    out["hourly"] = {k: v for k, v in d["hourly"].items() if int(k) >= cut}
+    diario = {}
+    for k, v in d["hourly"].items():
+        if int(k) >= cut:
+            e = diario.setdefault(str(int(k) * 3600000 // DIA_MS), [0.0, 0, 0])
+            e[0] += v[0]; e[1] += v[1]; e[2] += v[2]
+    out["diario"] = {k: v for k, v in sorted(diario.items())}
     out["sessions"] = [{"n": i + 1, "first": s["first"], "last": s["last"], "cost": s["cost"], "msgs": s["msgs"],
                         "out": s["out"], "maxCtx": s["maxCtx"], "cacheShare": s["cacheShare"], "subCost": s["subCost"]}
                        for i, s in enumerate(d["sessions"][:100])]
     out["byProject"] = [{"cost": p["cost"], "msgs": p["msgs"]} for p in d["byProject"][:20]]
-    out["expensive"] = [{k: e[k] for k in ("ts", "cost", "ctx", "out", "model", "tools", "sub", "rw")} for e in d["expensive"][:10]]
-    # desperdício: só números (sem título, projeto ou id de sessão)
+
+    def so_nativa(nome):
+        return nome if nome and not nome.startswith("mcp__") else "MCP"
+    out["expensive"] = [{**{k: e[k] for k in ("ts", "cost", "ctx", "out", "model", "sub", "rw")},
+                         "tools": [so_nativa(t) for t in e["tools"]]} for e in d["expensive"][:10]]
+    # skills e subagentes: sem nomes de skill; subagente só se for nativo
+    out["skills"] = {"qtd": len(d["skills"]), **_soma(d["skills"], ("cost", "msgs", "out", "invocations"))}
+    nat = [a for a in d["agents"] if a["key"] in AGENTES_NATIVOS]
+    pers = [a for a in d["agents"] if a["key"] not in AGENTES_NATIVOS]
+    out["agents"] = nat + ([{"key": "(personalizados)", **_soma(pers, ("cost", "msgs", "out", "runs", "calls"))}] if pers else [])
+    # ferramentas: nativas pelo nome; MCP agrupado por servidor anônimo
+    mcp_ids = {f["family"]: f"MCP #{i + 1}" for i, f in enumerate(x for x in d["families"] if x["family"] != "(nativas)")}
+    out["families"] = [{**f, "family": mcp_ids.get(f["family"], f["family"])} for f in d["families"]]
+    campos = ("calls", "resultTok", "errors", "imgs", "ctxCost")
+    out["tools"] = [t for t in d["tools"] if t["family"] == "(nativas)"]
+    for fam, rot in mcp_ids.items():
+        rows = [t for t in d["tools"] if t["family"] == fam]
+        if rows:
+            out["tools"].append({"family": rot, "tool": "(todas)", **_soma(rows, campos),
+                                 "avgTok": sum(r["resultTok"] for r in rows) / max(sum(r["calls"] for r in rows), 1), "avgTurns": 0})
+    # desperdício: só números
     rg = d["regravacoes"]
     out["faixasContexto"] = d["faixasContexto"]
     out["regravacoes"] = {"total": rg["total"], "porCausa": rg["porCausa"],
@@ -1025,11 +1175,12 @@ def export_summary(days=30):
                           "maiores": [{k: e[k] for k in ("cost", "ts", "ctx", "gapMin", "causa")} for e in rg["maiores"]]}
     out["sessoesParadas"] = [{k: s[k] for k in ("paradaMin", "ctx", "ttl", "quente", "custoVolta")} for s in d["sessoesParadas"]]
     rl = d["releituras"]
-    out["releituras"] = {"total": rl["total"], "porFerramenta": rl["porFerramenta"]}
+    out["releituras"] = {"total": rl["total"], "porFerramenta": [
+        {**r, "family": mcp_ids.get(r["family"], r["family"]), "tool": r["tool"] if r["family"] == "(nativas)" else "(todas)"}
+        for r in rl["porFerramenta"]]}
     ij = d["injetado"]
-    out["injetado"] = {"total": ij["total"], "porCategoria": ij["porCategoria"],
-                       "porNome": [x for x in ij["porNome"] if x["cat"] in ("Texto de skill carregada", "Saída de hooks")]}
-    out["imagens"] = d["imagens"]
+    out["injetado"] = {"total": ij["total"], "porCategoria": ij["porCategoria"]}  # sem "por nome": são nomes de skill, hook e arquivo
+    out["imagens"] = {"total": d["imagens"]["total"]}
     out["piso"] = d["piso"]
     out["compactacoes"] = {"porGatilho": d["compactacoes"]["porGatilho"],
                            "lista": [{k: c[k] for k in ("ts", "sub", "trigger", "pre", "post")} for c in d["compactacoes"]["lista"]]}
@@ -1038,10 +1189,27 @@ def export_summary(days=30):
             a.pop("models", None)
     for b in out["blocks"]:
         b.pop("models", None)
-    return out
+    out["aviso"] = "Anonimizado: sem títulos, projetos, caminhos, ids, nomes de skill/hook/MCP; datas arredondadas para o dia (UTC); MCP como 'MCP #n'."
+    return _sem_hora(out)
 
 
 # ----------------------------------------------------------------------------- http
+class ParametroInvalido(ValueError):
+    pass
+
+
+def inteiro(q, nome, padrao, minimo, maximo):
+    """Parâmetro inteiro da query dentro de [minimo, maximo]; fora disso é erro 400, não 500 com traceback."""
+    bruto = q.get(nome, [str(padrao)])[0]
+    try:
+        v = int(bruto)
+    except ValueError:
+        raise ParametroInvalido(f"parametro '{nome}' deve ser um inteiro")
+    if not minimo <= v <= maximo:
+        raise ParametroInvalido(f"parametro '{nome}' deve estar entre {minimo} e {maximo}")
+    return v
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1054,7 +1222,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _origem_ok(self):
+        """O servidor só atende o próprio painel. Valida Host (barra DNS rebinding: um site qualquer que aponte
+        seu domínio para 127.0.0.1 chega com outro Host) e, se houver, Origin."""
+        porta = self.server.server_address[1]
+        permitidos = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
+        if (self.headers.get("Host") or "").lower() not in permitidos:
+            return False
+        origem = self.headers.get("Origin")
+        return origem is None or urlparse(origem).netloc.lower() in permitidos
+
     def do_GET(self):
+        if not self._origem_ok():
+            return self._send(403, b"host ou origem nao permitidos", "text/plain; charset=utf-8")
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
@@ -1065,8 +1245,8 @@ class Handler(BaseHTTPRequestHandler):
                 feitos, total = STORE.prog
                 return self._send(200, json.dumps({"loading": True, "done": feitos, "total": total}).encode(), "application/json")
             if u.path == "/api/data":
+                frm = inteiro(q, "from", 0, 0, 1 << 62)
                 STORE.scan()
-                frm = int(q.get("from", ["0"])[0])
                 return self._send(200, json.dumps(aggregate(frm)).encode(), "application/json")
             if u.path == "/api/session":
                 STORE.scan()
@@ -1078,8 +1258,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             if u.path == "/api/export":
+                dias = inteiro(q, "dias", 30, 0, 3650)
                 STORE.scan()
-                dias = int(q.get("dias", ["30"])[0])
                 corpo = json.dumps(export_summary(dias), ensure_ascii=False, indent=1).encode("utf-8")
                 nome = f"monitor-tokens-resumo-{datetime.now():%Y-%m-%d}-{dias or 'tudo'}d.json"
                 self.send_response(200)
@@ -1089,9 +1269,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(corpo)
                 return
-        except Exception as e:  # noqa
+        except ParametroInvalido as e:
+            return self._send(400, str(e).encode("utf-8"), "text/plain; charset=utf-8")
+        except Exception:  # o detalhe (caminhos da máquina) fica no console, não na resposta
             import traceback
-            return self._send(500, traceback.format_exc().encode(), "text/plain; charset=utf-8")
+            traceback.print_exc()
+            return self._send(500, b"erro interno; veja a janela do monitor", "text/plain; charset=utf-8")
         self._send(404, b"not found", "text/plain")
 
 
@@ -1137,7 +1320,7 @@ def main():
             print("Outro programa está usando a porta. Use outra:  iniciar.bat --port 8766", flush=True)
         sys.exit(1)
     print("Monitor em", url, "(só local; Ctrl+C para sair)", flush=True)
-    print(f"Lendo {PROJECTS} ... a primeira leitura pode levar ~1 min; o painel mostra o progresso.", flush=True)
+    print(f"Lendo {PROJECTS} ... a primeira leitura pode levar de alguns segundos a ~1 min; o painel mostra o progresso.", flush=True)
 
     def primeira_leitura():
         t0 = time.time()
@@ -1145,7 +1328,14 @@ def main():
             STORE.scan(force=True)
         finally:
             READY.set()
+        info = STORE.info()
         print(f"{len(STORE.files)} arquivos em {time.time()-t0:.1f}s", flush=True)
+        if info["arquivados"]:
+            print(f"{info['arquivados']} arquivos do cache não existem mais no disco; o histórico deles foi mantido.", flush=True)
+        for rot in info["pastasAusentes"]:
+            print(f"ATENÇÃO: a pasta '{rot}' de pastas.txt não foi encontrada.", flush=True)
+        for m in sorted({x["model"] for x in aggregate()["semPreco"]}):
+            print(f"ATENÇÃO: modelo sem preço em pricing.json: {m} (o custo dele fica de fora dos totais).", flush=True)
         for e in env_info(STORE.snapshot()[0])["interfaces"]:
             if e["antiga"]:
                 print(f"ATENÇÃO: {e['interface']} na versão {e['versao']} (mínima recomendada {env_info([])['minima']}).", flush=True)

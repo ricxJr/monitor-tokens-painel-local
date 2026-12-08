@@ -1,18 +1,25 @@
 {
-  "fallback": "claude-sonnet-5-5",
-  "notes": {
-    "claude-sonnet-5-5": "calibrado contra o custo registrado pelo Claude Code (erro 0%)",
-    "claude-haiku-5-5": "tabela oficial (US$ 0,10 / 0,50, cache lido 0,1x; gravação 1,25x e 2x); confere com o custo registrado na Conferência sessão a sessão (04/12/2026)",
-    "claude-opus-5-5": "tabela oficial de 03/11/2026 (US$ 4 / 20, cache lido 0,20; gravação 1,25x e 2x da entrada); confira a aba Calibração",
-    "claude-opus-5": "tabela oficial (US$ 5 / 25, cache lido 0,1x; gravação 1,25x e 2x)",
-    "claude-haiku-4-5": "tabela oficial (US$ 1 / 5, cache lido 0,1x; gravação 1,25x e 2x)",
-    "unit": "US$ por 1 milhão de tokens; nomes com sufixo [1m] ou data usam o preço do modelo base"
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing (conferida em 2026-12-08)",
+  "sources": {
+    "claude-sonnet-5-5": "tabela oficial (cache lido 0,05x da entrada)",
+    "claude-haiku-5-5": "tabela oficial; acima de 100 mil tokens de prompt toda a requisição paga 5x (ver tiers)",
+    "claude-opus-5-5": "tabela oficial (cache lido 0,05x da entrada)",
+    "claude-opus-5": "tabela oficial",
+    "claude-opus-4-8": "tabela oficial",
+    "claude-haiku-4-5": "tabela oficial",
+    "claude-fable-5-2": "tabela oficial (cache lido 0,025x da entrada)",
+    "unit": "US$ por 1 milhão de tokens; nomes com sufixo [1m] ou data usam o preço do modelo base. Modelo que não está aqui NÃO é cobrado no painel: ele entra como 'sem preço' e o custo fica de fora (nunca usa o preço de outro modelo)."
+  },
+  "tiers": {
+    "claude-haiku-5-5": {"above": 100000, "mult": 5}
   },
   "models": {
     "claude-sonnet-5-5": {"in": 2.0, "out": 10.0, "cr": 0.10, "w5": 2.50, "w1": 4.00},
     "claude-haiku-5-5":  {"in": 0.10, "out": 0.50, "cr": 0.01, "w5": 0.125, "w1": 0.20},
     "claude-opus-5-5":   {"in": 4.0, "out": 20.0, "cr": 0.20, "w5": 5.00, "w1": 8.00},
     "claude-opus-5":     {"in": 5.0, "out": 25.0, "cr": 0.50, "w5": 6.25, "w1": 10.0},
-    "claude-haiku-4-5":  {"in": 1.0, "out": 5.0, "cr": 0.10, "w5": 1.25, "w1": 2.00}
+    "claude-opus-4-8":   {"in": 5.0, "out": 25.0, "cr": 0.50, "w5": 6.25, "w1": 10.0},
+    "claude-haiku-4-5":  {"in": 1.0, "out": 5.0, "cr": 0.10, "w5": 1.25, "w1": 2.00},
+    "claude-fable-5-2":  {"in": 8.0, "out": 40.0, "cr": 0.20, "w5": 10.0, "w1": 16.0}
   }
 }

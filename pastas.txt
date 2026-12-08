@@ -1,5 +1,6 @@
 # Pastas de histórico de OUTRAS máquinas (uma por linha). Linhas com # são ignoradas.
 # A pasta desta máquina (C:\Users\<você>\.claude\projects) já é lida automaticamente.
+# As somas do painel juntam todas as máquinas (a mesma resposta lida duas vezes é contada uma só).
 #
 # Formato:  Nome da máquina=Caminho da pasta projects copiada de lá
 # Exemplos (tire o # para usar):
