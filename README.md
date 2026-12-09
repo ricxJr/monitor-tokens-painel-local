@@ -36,45 +36,61 @@ A aba **Skills e agentes** compara tokens por resposta sob skill × sem skill, p
 - **No topo**: período (24 h, 7, 30, 90 dias, tudo; 7, 30 e 90 dias são dias inteiros do calendário contando hoje, e 24 h são as últimas 24 horas), moeda (US$ ou R$ pela PTAX), Exportar, Ajustes (assento e cota do bloco) e tema claro/escuro. As escolhas ficam salvas no navegador.
 - **Explicações** ficam no ícone ⓘ ao lado de cada título: passe o mouse (ou use Tab) para ler.
 - **Sessões**: clique numa linha (em qualquer tela) para abrir o detalhe com a curva de contexto. `Esc` fecha.
-- A tela se atualiza sozinha a cada 10 s, mas só redesenha quando você não está mexendo nela. Com a aba do navegador escondida ela não pede nada ao servidor, e atualiza ao voltar.
+- A tela se atualiza sozinha a cada 10 s, mas só redesenha quando você não está mexendo nela. Com a janela minimizada (ou a aba do navegador escondida) ela não pede dados ao servidor, e atualiza ao voltar.
 
 ## Como usar
 
-### Opção 1: executável (não precisa de Python)
+### Opção 1: o aplicativo (não precisa de Python)
 
-1. Dê dois cliques em `monitor-tokens.exe`. O navegador abre em <http://127.0.0.1:8765/>.
-   A primeira leitura leva de alguns segundos a ~1 minuto; as seguintes usam cache e são rápidas.
-2. Para fechar, feche a janela preta ou use `Ctrl+C`.
+**Primeira vez (instalação manual):**
 
-Outra porta: `monitor-tokens.exe --port 8766`. Sem abrir o navegador: `monitor-tokens.exe --no-browser`.
+1. Baixe o `monitor-tokens.exe` da [última release](https://github.com/ricxJr/monitor-tokens-painel-local/releases/latest) (e o `statusline-captura.exe`, se for usar os limites do plano).
+2. Ponha numa pasta só dele, por exemplo `C:\Users\<você>\AppData\Local\Programs\Monitor de tokens`: o programa guarda os dados ao lado de si (veja a tabela abaixo). Se quiser, crie um atalho na área de trabalho ou fixe no menu Iniciar.
+3. Dê dois cliques. O painel abre numa janela própria: sem terminal e sem navegador. A primeira leitura leva de alguns segundos a ~1 minuto; as seguintes usam cache e são rápidas.
+
+Fechar a janela encerra tudo. Abrir de novo com ele já aberto só traz a janela para a frente.
+
+> O `.exe` não é assinado: na primeira vez, o SmartScreen pode alertar. Em "Mais informações" use "Executar assim mesmo". As atualizações seguintes não passam por isso.
+
+**Atualizações (automáticas, com um clique):** ao abrir, o app consulta a última release no GitHub. Se ela tiver uma versão diferente da sua, aparece no topo a faixa **Nova versão disponível** com o botão **Atualizar agora**: ele baixa o executável novo, confere (tamanho e sha256), troca o atual e reabre o app já na versão nova, com as mesmas escolhas de tela. O `statusline-captura.exe` que estiver na mesma pasta é atualizado junto. Para consultar de novo sem fechar o app, use **Verificar atualização**, no pé do menu, onde fica também a versão instalada. Fora isso, o app não consulta nada.
 
 Os arquivos do usuário ficam **ao lado do `.exe`**, então leve a pasta toda se mudar de lugar:
 
 | Arquivo | Para quê |
 |---|---|
-| `.cache/` | histórico já lido, cotação do dólar e limites capturados |
+| `.cache/` | histórico já lido, cotação do dólar, limites capturados, porta do painel (`app.json`) e log (`monitor-tokens.log`) |
 | `pricing.json` | tabela de preços; criado na primeira execução e editável |
 | `pastas.txt` | pastas de histórico de outras máquinas (opcional) |
 
-> O `.exe` não é assinado: o SmartScreen ou o antivírus podem alertar. Em "Mais informações" use "Executar assim mesmo".
->
-> Ao trocar por um `.exe` novo, o `pricing.json` que já existe ao lado dele **não é sobrescrito**. Para pegar a tabela de preços nova, apague esse arquivo (ou copie as linhas novas) e abra de novo.
+O `pricing.json` acompanha as atualizações enquanto você não o editar. Se você o editou, ele fica como está: para pegar a tabela nova, apague o arquivo e abra de novo.
+
+Sem o Microsoft Edge WebView2 (já vem no Windows 10 e 11), o painel abre no navegador padrão e o programa se encerra sozinho uns minutos depois que a aba é fechada. Se algo der errado, o detalhe fica em `.cache/monitor-tokens.log`.
 
 ### Opção 2: pelo Python
 
 1. Tenha o Python 3 instalado (<https://www.python.org/downloads/>).
-2. Dê dois cliques em `iniciar.bat`. Aceita as mesmas opções: `iniciar.bat --port 8766`, `iniciar.bat --no-browser`.
+2. Dê dois cliques em `iniciar.bat`: o painel abre no navegador, em <http://127.0.0.1:8765/>. Aceita `iniciar.bat --port 8766` e `iniciar.bat --no-browser`. Para fechar, feche a janela preta ou use `Ctrl+C`.
+
+Assim não há atualização automática: atualize pelo Git. Para ver a janela do app sem gerar o `.exe`: `pip install -r requirements-build.txt` e `python app.py`.
 
 O servidor só aceita acesso por `127.0.0.1` ou `localhost` (outro nome de host recebe erro 403).
 
-### Gerar o executável
+### Publicar uma versão
 
-Execute `gerar-exe.bat`. Precisa do Python 3; o PyInstaller é instalado se faltar. Gera em `dist/`:
+1. No GitHub, crie uma release com a tag da versão (ex.: `v0.2.0`) e publique.
+2. O workflow **Executável da release** (`.github/workflows/release.yml`) gera os dois executáveis com essa versão, testa o `monitor-tokens.exe` e anexa os dois à release. Leva alguns minutos.
+3. Assim que o `monitor-tokens.exe` aparece na release, quem abrir o app (ou clicar em "Verificar atualização") recebe a oferta. Antes disso, o app mostra "em preparo".
 
-- `monitor-tokens.exe`: o painel;
+Vale qualquer versão **diferente** da instalada, inclusive para voltar atrás: marque uma release antiga como "Latest". Rascunhos e pré-releases são ignorados. Se o workflow falhar, corrija e rode de novo em Actions → "Executável da release" → "Run workflow", informando a tag. O repositório precisa ser público para o app enxergar as releases sem login.
+
+### Gerar o executável localmente
+
+Execute `gerar-exe.bat` (ou `gerar-exe.bat 0.2.0` para gravar uma versão). Precisa do Python 3; as dependências de `requirements-build.txt` (PyInstaller e pywebview) são instaladas se faltarem. O CI usa o mesmo `build.py`. Gera em `dist/`:
+
+- `monitor-tokens.exe`: o app (janela própria, sem console);
 - `statusline-captura.exe`: a captura dos limites do plano (veja abaixo).
 
-O `index.html`, o `pricing.json` de origem e a pasta `vendor/` (biblioteca de gráficos) vão embutidos no `.exe`. Depois de mudar `server.py` ou `index.html`, gere de novo. As pastas `dist/` e `build/` não vão para o Git.
+Sem versão, o `.exe` sai como "dev" e não se atualiza sozinho. O `index.html`, o `pricing.json` de origem, a pasta `vendor/` (biblioteca de gráficos) e a versão vão embutidos no `.exe`. As pastas `dist/` e `build/` não vão para o Git.
 
 ## Limites do plano (5 horas e semanal)
 
@@ -115,7 +131,7 @@ Clique em "Exportar" (no topo), escolhendo antes o período (padrão 30 dias). B
 
 ## Privacidade
 
-- Tudo roda e fica na sua máquina. O servidor escuta só em `127.0.0.1`; nada é enviado a lugar nenhum (única chamada de rede: cotação do dólar no Banco Central). A biblioteca de gráficos ([Apache ECharts](https://echarts.apache.org/) 5.6.0, licença Apache 2.0, em `vendor/`) é servida pelo próprio painel, sem CDN.
+- Tudo roda e fica na sua máquina. O servidor escuta só em `127.0.0.1`; nada do seu uso é enviado a lugar nenhum. Chamadas de rede: a cotação do dólar no Banco Central e, só no app (ao abrir e em "Verificar atualização"), a consulta da última release no GitHub e o download do executável novo. Essas chamadas não levam nenhum dado seu. A biblioteca de gráficos ([Apache ECharts](https://echarts.apache.org/) 5.6.0, licença Apache 2.0, em `vendor/`) é servida pelo próprio painel, sem CDN.
 - O painel mostra títulos de sessões e nomes de projetos, então não compartilhe prints sem revisar.
 - O cache fica na pasta `.cache` ao lado do programa; apague-a quando quiser (o histórico que só existe nele, de transcritos já apagados do disco, se perde).
 
