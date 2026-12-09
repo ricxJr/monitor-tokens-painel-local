@@ -111,7 +111,7 @@ Dois campos em **Ajustes** (botão ao lado de Exportar) são opcionais e vêm va
 
 ## Enviar o resumo
 
-Clique em "Exportar" (no topo), escolhendo antes o período (padrão 30 dias). Baixa um arquivo `monitor-tokens-resumo-AAAA-MM-DD-30d.json` **anonimizado**: só números, sem títulos de sessão, projetos, caminhos, ids, conteúdo de mensagens, nomes de skill, de hook e de servidor MCP (os MCP saem como "MCP #1, #2…"). As datas são arredondadas para o dia (UTC), sem horário. Ficam nomes de modelo, de ferramenta nativa e de subagente nativo. Revise o arquivo antes de enviar a quem pediu.
+Clique em "Exportar" (no topo), escolhendo antes o período (padrão 30 dias). Baixa um arquivo `monitor-tokens-resumo-AAAA-MM-DD-30d.json` **anonimizado**: só números, sem títulos de sessão, projetos, caminhos, ids, conteúdo de mensagens, nomes de skill, de hook e de servidor MCP (os MCP saem como "MCP #1, #2…"). As datas são arredondadas para o dia (UTC), sem horário, inclusive o momento da exportação; a lista por dia leva a data de cada dia. Subagentes personalizados saem como "(personalizado #n)". Ficam nomes de modelo, de ferramenta nativa e de subagente nativo. Revise o arquivo antes de enviar a quem pediu.
 
 ## Privacidade
 
