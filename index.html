@@ -425,6 +425,9 @@ function baseDia(){
   const tot=R.reduce((a,r)=>a+tk(r),0),msgs=R.reduce((a,r)=>a+r.msgs,0);
   return {n,mediaTok:n?tot/n:0,mediaMsgs:n?msgs/n:0,tokPorResp:msgs?tot/msgs:0}}
 const tpr=o=>o&&o.msgs?tk(o)/o.msgs:0;
+/* média dos dias (ou horas) COM uso: a mesma régua da tabela, da coluna “vs média” e dos indicadores.
+   Contar os dias parados derrubava a linha tracejada (em 90 dias, para metade) e um dia acima dela saía “↓”. */
+const mediaUso=vals=>{const u=vals.filter(v=>v>0);return u.length?u.reduce((a,b)=>a+b,0)/u.length:0};
 /* variação em relação a uma base (r = valor/base - 1) */
 function delta(r){
   if(!isFinite(r))return '<span class="muted">—</span>';
@@ -482,8 +485,15 @@ function statusUI(err){
    de trocar o período) é descartada em vez de sobrescrever os dados novos. O início vai arredondado ao minuto,
    o mesmo passo do cache do servidor. */
 let loadSeq=0,inFlight=0;
+/* início do período (igual ao inicio_periodo do servidor, usado na exportação): 24 h corridas; 7, 30 e 90 dias
+   são dias inteiros do calendário contando hoje, desde a meia-noite local. Uma janela corrida deixava o 1º dia
+   pela metade na tabela e no gráfico, mas inteiro no detalhe do dia. */
+function inicioPeriodo(){
+  if(!days)return 0;
+  if(days===1)return Math.floor((Date.now()-864e5)/6e4)*6e4;
+  const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-(days-1));return d.getTime()}
 async function load(first){
-  const seq=++loadSeq,frm=days?Math.floor((Date.now()-days*864e5)/6e4)*6e4:0;inFlight++;
+  const seq=++loadSeq,frm=inicioPeriodo();inFlight++;
   try{
     const r=await fetch('/api/data?from='+frm);if(!r.ok)throw new Error(await r.text());
     const j=await r.json();
@@ -607,7 +617,7 @@ const tsLabel=(k,long)=>days===1?new Date(k).toLocaleTimeString('pt-BR',{hour:'2
 /* gráfico de colunas empilhadas por dia: cada série é uma origem (sem skill, skills, subagentes) */
 function stackOpt(S,defs){
   if(!S.length||!S.some(r=>r.msgs>0))return emptyOpt();
-  const tot=S.map(r=>tk(r)),avg=tot.reduce((a,b)=>a+b,0)/S.length;
+  const tot=S.map(r=>tk(r)),avg=mediaUso(tot);
   return {grid:{left:6,right:14,top:44,bottom:4,containLabel:true},
    legend:{top:0,left:0,icon:'roundRect',itemWidth:10,itemHeight:10,itemGap:14,textStyle:{color:cv('--t2'),fontSize:12.5}},
    tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{
@@ -633,7 +643,7 @@ function defsSkills(){
 function emptyOpt(){return {title:{text:'Sem dados no período',left:'center',top:'middle',textStyle:{color:cv('--t2'),fontSize:14,fontWeight:500}}}}
 function hourOpt(S){
   if(!S.length)return emptyOpt();
-  const avg=S.reduce((a,e)=>a+tk(e),0)/S.length;
+  const avg=mediaUso(S.map(tk));
   return {grid:{left:6,right:14,top:30,bottom:4,containLabel:true},
    tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const e=S[ps[0].dataIndex];return `<b>${tsLabel(e.k,1)}</b><br>${fmtN(tk(e))} ${tokWord()}<br><span style="opacity:.75">${fmtInt(e.n)} respostas</span>`}},
    xAxis:axC(S.map(e=>tsLabel(e.k))),yAxis:axV(fmtNax),
@@ -653,9 +663,9 @@ function geral(){
   </div>`;
   const DF=diasFull();
   h+=`<div class="g"><div class="c5">${blocoCard()}</div><div class="c7">${days===1
-    ?card('Tokens por hora',chart('ch-daily','h-l',()=>hourOpt(S)),{tip:'No seu fuso. A linha tracejada é a média do período.',meta:S.length?'média '+fmtN(S.reduce((a,e)=>a+tk(e),0)/S.length)+'/h':''})
+    ?card('Tokens por hora',chart('ch-daily','h-l',()=>hourOpt(S)),{tip:'No seu fuso. A linha tracejada é a média das horas com uso.',meta:S.length?'média '+fmtN(mediaUso(S.map(tk)))+'/h com uso':''})
     :card('Tokens por dia, por origem',chart('ch-daily','h-l',()=>stackOpt(DF,defsOrigem()),r=>{const x=DF[r.dataIndex];x&&x.msgs&&openDay(x.dia)}),
-      {tip:'Cada coluna é um dia, dividida por <b>onde</b> os tokens foram gastos: conversa sem skill, respostas sob uma skill ou subagentes. A linha tracejada é a média. Clique numa coluna para ver o dia; a aba “Dias” explica o porquê.',meta:DF.length?'média '+fmtN(DF.reduce((a,r)=>a+tk(r),0)/DF.length)+'/dia':''})}</div></div>`;
+      {tip:'Cada coluna é um dia, dividida por <b>onde</b> os tokens foram gastos: conversa sem skill, respostas sob uma skill ou subagentes. A linha tracejada é a média dos dias com uso. Clique numa coluna para ver o dia; a aba “Dias” explica o porquê.',meta:DF.length?'média '+fmtN(mediaUso(DF.map(tk)))+'/dia com uso':''})}</div></div>`;
   const K=[['cr','Cache lido','--s1'],['w1','Cache gravado (1 h)','--s7'],['w5','Cache gravado (5 min)','--s4'],['o','Saída (resposta)','--s2'],['i','Entrada nova','--s3']].filter(k=>!(isNew()&&k[0]==='cr'));
   const tkk=K.reduce((a,[k])=>a+(t[k]||0),0)||1;
   const seg=K.map(([k,n,c])=>{const v=t[k]||0,p=v/tkk;return v>0?`<div style="flex:${v};background:var(${c})" class="${c==='--s4'?'dk':''}"${tipA(`<b>${n}</b><br>${fmtN(v)} tokens · ${fmtP(p)}`)}>${p>=.07?Math.round(p*100)+'%':''}</div>`:''}).join('');
@@ -689,7 +699,10 @@ function limitesPlano(){
   const jan=(nome,w)=>{if(!w)return '';const p=w.used_percentage/100;
     return `<div class="lim">${ring(p,sevVar(p),118,12,`<b>${Math.round(w.used_percentage)}%</b><span>usado</span>`)}<div><b>${nome}</b><span class="s">reinicia ${wd(w.resets_at)}</span>${p>=.9?badge('b-bad','alert','quase no limite'):p>=.7?badge('b-warn','alert','atenção'):''}</div></div>`};
   const sp=R.spend_limit;
-  const gasto=sp?`<div class="lim">${ring(sp.used_percentage/100,sevVar(sp.used_percentage/100),118,12,`<b>${Math.round(sp.used_percentage)}%</b><span>usado</span>`)}<div><b>Limite de gasto</b>${sp.limit_usd!=null?`<span class="s">US$ ${NF2.format(+sp.used_usd||0)} de US$ ${esc(sp.limit_usd)} ${esc(sp.period||'')}</span>`:''}</div></div>`:'';
+  // spend_limit (gateway): used_usd, limit_usd e period são opcionais na doc da status line; used_usd é estimativa
+  const num=x=>x!=null&&Number.isFinite(+x),PER={daily:'por dia',weekly:'por semana',monthly:'por mês'};
+  const valor=sp&&num(sp.limit_usd)?(num(sp.used_usd)?`US$ ${NF2.format(+sp.used_usd)} de `:'')+`US$ ${NF2.format(+sp.limit_usd)} ${esc(PER[sp.period]||sp.period||'')}`:'';
+  const gasto=sp?`<div class="lim">${ring(sp.used_percentage/100,sevVar(sp.used_percentage/100),118,12,`<b>${Math.round(sp.used_percentage)}%</b><span>usado</span>`)}<div><b>Limite de gasto</b>${valor?`<span class="s"${num(sp.used_usd)?tipA('Valor estimado pelo Claude Code a partir dos tokens; pode atrasar alguns minutos em relação ao percentual.'):''}>${valor}</span>`:''}${num(sp.resets_at)?`<span class="s">reinicia ${fmtD(sp.resets_at*1000)}</span>`:''}${sp.used_percentage>=90?badge('b-bad','alert',sp.used_percentage>=100?'limite atingido':'quase no limite'):sp.used_percentage>=70?badge('b-warn','alert','atenção'):''}</div></div>`:'';
   const velho=R.idadeSeg>900;
   return `<div class="g"><div class="c12">${card('Limites do plano',`<div class="lims">${jan('Limite de 5 horas',R.five_hour)}${jan('Limite semanal',R.seven_day)}${gasto}</div>`,{tip:'Dado oficial, informado pelo próprio Claude Code na status line (<code>rate_limits</code>) e gravado pelo statusline-captura. Vale para a conta toda; os tokens do painel são só desta máquina.',right:velho?badge('b-warn','clock','dado de '+fmtMin(R.idadeSeg/60)+' atrás','O Claude Code só envia depois de uma resposta.'):badge('b-good','clock','há '+fmtMin(R.idadeSeg/60))})}</div></div>`}
 function blocksOpt(lim){
@@ -734,7 +747,7 @@ function dias(){
       pSkill:v?tkA(r.cat.skill)/v:0,pSub:v?tkA(r.cat.sub)/v:0,pMain:v?tkA(r.cat.main)/v:0,top:sk[0]?sk[0][0]:'',topP:sk[0]&&v?sk[0][1]/v:0,nSk:sk.length,
       rw:r.rw[1],gt:tkA(r.gt400),maxCtx:r.maxCtx}});
   h+=`<div class="g"><div class="c12">${card('Tokens por dia, por skill',chart('ch-dias','h-l',()=>stackOpt(S,defsSkills()),p=>{const x=S[p.dataIndex];x&&x.msgs&&openDay(x.dia)}),
-    {tip:'Cada coluna é um dia. Cinza = conversa <b>sem skill</b>; roxo = subagentes; as cores são as 5 skills que mais gastaram no período; “Outras skills” junta o resto. A linha tracejada é a média. Clique numa coluna para ver o dia.',meta:'clique numa coluna'})}</div></div>`;
+    {tip:'Cada coluna é um dia. Cinza = conversa <b>sem skill</b>; roxo = subagentes; as cores são as 5 skills que mais gastaram no período; “Outras skills” junta o resto. A linha tracejada é a média dos dias com uso. Clique numa coluna para ver o dia.',meta:'clique numa coluna'})}</div></div>`;
   h+=`<div class="g"><div class="c12">${card('Dia a dia',table('dias',[
     {k:'dia',h:'Dia',tx:1,f:v=>`<span class="tt">${dayShort(v)}</span>`},
     {k:'v',h:isNew()?'Tokens novos':'Tokens',f:fmtN,bar:1},
@@ -753,11 +766,13 @@ function dias(){
 
 /* detalhe de um dia (gaveta) */
 const DAYC=new Map();
+// o detalhe vem cortado no início do período (o 1º dia de "24 h" é parcial), para bater com a linha do dia
 async function fetchDay(dia){
-  const c=DAYC.get(dia);if(c&&Date.now()-c.t<45000)return c.d;
-  const r=await fetch('/api/dia?d='+encodeURIComponent(dia));if(!r.ok)throw new Error(await r.text());
+  const frm=D&&D.range?Math.floor(D.range[0]):0,key=dia+'|'+frm;
+  const c=DAYC.get(key);if(c&&Date.now()-c.t<45000)return c.d;
+  const r=await fetch('/api/dia?d='+encodeURIComponent(dia)+'&from='+frm);if(!r.ok)throw new Error(await r.text());
   const d=await r.json();if(d.loading)throw new Error('ainda lendo o histórico');
-  DAYC.set(dia,{t:Date.now(),d});return d}
+  DAYC.set(key,{t:Date.now(),d});return d}
 /* gaveta: cada abertura tem um número; se outra foi aberta (ou a gaveta fechada) antes de a resposta chegar,
    a resposta velha é descartada (antes, abrir dois dias seguidos podia mostrar o primeiro) */
 let drSeq=0;
@@ -1034,7 +1049,7 @@ function seatTile(eq){
   return tile({icon:'coin',label:'Consumo × assento',value:NF1.format(x)+'×',sub:`${fmtC(eq)} ÷ ${fmtC(real)} de assento`,tip:`Assento informado: US$ ${NF0.format(seat)}/mês, proporcional a ${n} dias. O consumo equivalente é o uso valorado na tabela da API: não é o que o plano cobra.`,cls:x>1?'warn':''})}
 function dailyCostOpt(S){
   if(!S.length)return emptyOpt();
-  const avg=S.reduce((a,e)=>a+e.cost,0)/S.length;
+  const avg=mediaUso(S.map(e=>e.cost));
   return {grid:{left:6,right:14,top:24,bottom:4,containLabel:true},
    tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const e=S[ps[0].dataIndex];return `<b>${tsLabel(e.k,1)}</b><br>${fmtC(e.cost)}<br><span style="opacity:.75">${fmtN(e.tok)} tokens · ${fmtInt(e.n)} respostas</span>`}},
    xAxis:axC(S.map(e=>tsLabel(e.k))),yAxis:axV(fmtCax),
@@ -1064,7 +1079,7 @@ function usd(){
   const ck=D.costByKind||{},tkc=Object.values(ck).reduce((a,b)=>a+b,0)||1;
   const seg=K.map(([k,n,c])=>{const v=ck[k]||0,p=v/tkc;return v>0?`<div style="flex:${v};background:var(${c})" class="${c==='--s4'?'dk':''}"${tipA(`<b>${n}</b><br>${fmtC(v)} · ${fmtP(p)} do valor`)}>${p>=.07?Math.round(p*100)+'%':''}</div>`:''}).join('');
   const leg=K.map(([k,n,c])=>`<div class="li"><i style="background:var(${c})"></i><span>${n}</span><b>${fmtC(ck[k]||0)}</b></div>`).join('');
-  h+=`<div class="g"><div class="c7">${card(days===1?'Equivalente por hora':'Equivalente por dia',chart('ch-daily-c','h-m',()=>dailyCostOpt(TS)),{tip:'No seu fuso. A linha tracejada é a média do período.'})}</div>
+  h+=`<div class="g"><div class="c7">${card(days===1?'Equivalente por hora':'Equivalente por dia',chart('ch-daily-c','h-m',()=>dailyCostOpt(TS)),{tip:'No seu fuso. A linha tracejada é a média dos '+(days===1?'horas':'dias')+' com uso.'})}</div>
    <div class="c5">${card('Por modelo',rankBars(D.byModel,{v:'cost',name:r=>prettyModel(r.key),fmt:fmtC,tip:r=>`<b>${esc(r.key)}</b><br>${fmtC(r.cost)} · ${fmtInt(r.msgs)} respostas`,max:8}))}</div></div>
    <div class="g"><div class="c12">${card('Por tipo de token (em dinheiro)',`<div class="segbar">${seg}</div><div class="legend">${leg}</div>`,{tip:'Cada tipo de token tem um preço diferente: cache lido é barato por token, mas o volume faz dele um dos maiores itens.'})}</div></div>`;
   h+=`<div class="g"><div class="c12">${card('Preços usados (US$ por milhão de tokens)',table('pr',[{k:'m',h:'Modelo',tx:1,f:v=>`<span class="tt">${esc(prettyModel(v))}</span><span class="ts">${esc(v)}</span>`},{k:'in',h:'Entrada',f:usdF},{k:'out',h:'Saída',f:usdF},{k:'cr',h:'Cache lido',f:usdF},{k:'w5',h:'Cache 5 min',f:usdF},{k:'w1',h:'Cache 1 h',f:usdF},{k:'faixa',h:'Tarifa por faixa',f:v=>esc(v)},{k:'conf',h:'Conferência',f:sb}],
