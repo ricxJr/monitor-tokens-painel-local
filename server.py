@@ -66,6 +66,33 @@ def ctx_de(r):
     return r["i"] + r["cr"] + r["w5"] + r["w1"]
 
 
+def tok_de(r):
+    """Todos os tokens da resposta: entrada nova + saída + cache lido + cache gravado."""
+    return r["i"] + r["o"] + r["cr"] + r["w5"] + r["w1"]
+
+
+def tokn_de(r):
+    """Tokens 'novos': tudo menos a LEITURA de cache. A leitura é ~98% do volume e só mede o tamanho do contexto
+    relido a cada resposta; o resto é trabalho novo (o que foi escrito, enviado ou gravado no cache)."""
+    return r["i"] + r["o"] + r["w5"] + r["w1"]
+
+
+def dia_local(ts):
+    """Dia (AAAA-MM-DD) no fuso desta máquina, que é o mesmo do navegador que abre o painel."""
+    return datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d") if ts else "?"
+
+
+def novo_dia():
+    # cat: [tokens, tokens novos, respostas] por origem: conversa sem skill, sob skill, subagente
+    return {"tok": 0, "tokn": 0, "i": 0, "o": 0, "cr": 0, "w": 0, "msgs": 0, "cost": 0.0, "maxCtx": 0, "sess": set(),
+            "cat": {"main": [0, 0, 0], "skill": [0, 0, 0], "sub": [0, 0, 0]}, "sk": {},
+            "gt400": [0, 0, 0], "rw": [0, 0], "comp": 0}
+
+
+def _soma3(lst, tk, tkn):
+    lst[0] += tk; lst[1] += tkn; lst[2] += 1
+
+
 # ----------------------------------------------------------------------------- parsing
 def parse_ts(s):
     try:
@@ -636,36 +663,6 @@ def rate_limits():
     return out if any(k in out for k in ("five_hour", "seven_day", "spend_limit")) else None
 
 
-VERSAO_MINIMA = (2, 1, 334)  # abaixo disso o Opus 5.5 não compacta em ~367k e a sessão cresce até 1M
-ROTULO_EN = {"claude-vscode": "VS Code", "claude-desktop": "Desktop", "cli": "Terminal", "sdk-cli": "SDK / claude -p"}
-JANELA_AVISO_MS = 14 * 86400000  # só avisa versão antiga de interface usada nos últimos 14 dias
-# cada interface tem a própria cópia do Claude Code: "claude update" só atualiza a do terminal
-DICA_ATUALIZAR = {"Terminal": "rode 'claude update' no terminal",
-                  "VS Code": "atualize a extensão Claude Code no VS Code",
-                  "Desktop": "atualize o app Claude Desktop ('claude update' não mexe nele)"}
-
-
-def _vtuple(v):
-    try:
-        return tuple(int(x) for x in str(v).split(".")[:3])
-    except ValueError:
-        return None
-
-
-def env_info(recs):
-    """Versão mais recente do Claude Code vista em cada interface (VS Code, Desktop, terminal)."""
-    ult = {}
-    for r in recs:
-        if r.get("v") and r["ts"] and (r.get("en") not in ult or r["ts"] > ult[r.get("en")]["ts"]):
-            ult[r.get("en")] = {"ts": r["ts"], "v": r["v"]}
-    out = []
-    for en, e in sorted(ult.items(), key=lambda kv: -kv[1]["ts"]):
-        t = _vtuple(e["v"])
-        out.append({"interface": ROTULO_EN.get(en, en or "?"), "versao": e["v"], "ultimoUso": e["ts"],
-                    "antiga": bool(t and t < VERSAO_MINIMA and time.time() * 1000 - e["ts"] < JANELA_AVISO_MS)})
-    return {"interfaces": out, "minima": ".".join(map(str, VERSAO_MINIMA))}
-
-
 CAL_TOLERANCIA = 0.03   # conferência de preço (mediana por sessão)
 CAL_TOLER_SOMA = 0.10   # soma calculada x registrada: sessões retomadas/bifurcadas geram diferença que não é de preço
 
@@ -753,11 +750,13 @@ def aggregate(frm=0, to=None):
             el = max(now - b["first"], 60000) / 60000
             recent = [r for r in all_sorted if r["ts"] >= now - 3600000 and r["ts"] >= b["start"]]
             rc = sum(cost_of[r["id"]][0] for r in recent)
-            rt = sum(r["i"] + r["o"] + r["cr"] + r["w5"] + r["w1"] for r in recent)
+            rt = sum(tok_de(r) for r in recent)
+            rtn = sum(tokn_de(r) for r in recent)
             rem = max(b["end"] - now, 0) / 60000
             active = dict(b, elapsedMin=el, remainingMin=rem, burnCostPerMin=b["cost"] / el, burnTokPerMin=b["tok"] / el,
-                          recentCostPerMin=rc / 60, recentTokPerMin=rt / 60,
-                          projCost=b["cost"] + (rc / 60) * rem, projTok=b["tok"] + (rt / 60) * rem)
+                          recentCostPerMin=rc / 60, recentTokPerMin=rt / 60, recentTokIOPerMin=rtn / 60,
+                          projCost=b["cost"] + (rc / 60) * rem, projTok=b["tok"] + (rt / 60) * rem,
+                          projTokIO=b["tokIO"] + (rtn / 60) * rem)
     peak = max(blocks, key=lambda b: b["cost"], default=None)
     blocks_out = [dict(b) for b in blocks[-40:]]
 
@@ -765,45 +764,66 @@ def aggregate(frm=0, to=None):
     hourly = {}
     for r in all_sorted:
         h = r["ts"] // 3600000
-        e = hourly.setdefault(h, [0.0, 0, 0])
+        e = hourly.setdefault(h, [0.0, 0, 0, 0])  # [custo, tokens, respostas, tokens novos]
         e[0] += cost_of[r["id"]][0]
-        e[1] += r["i"] + r["o"] + r["cr"] + r["w5"] + r["w1"]
+        e[1] += tok_de(r)
         e[2] += 1
+        e[3] += tokn_de(r)
 
     # recorte por intervalo ---------------------------------------------------------------
     sel = [r for r in all_sorted if frm <= r["ts"] < to]
-    faixas = {n: {"faixa": n, "msgs": 0, "cost": 0.0} for _, _, n in FAIXAS_CTX}
+    faixas = {n: {"faixa": n, "msgs": 0, "cost": 0.0, "tok": 0, "tokn": 0} for _, _, n in FAIXAS_CTX}
     tot = collections.Counter()
     kind_cost = collections.Counter()
     by_model, by_proj, by_sess, by_skill, by_agent, by_entry, by_eff = (collections.defaultdict(lambda: collections.Counter()) for _ in range(7))
     sess_meta = {}
     expensive = []
+    dias = collections.defaultdict(novo_dia)
+    cat_tot = {c: collections.Counter() for c in ("main", "skill", "sub")}
+    skill_sess = collections.defaultdict(set)      # skills acionadas em cada sessão
     for r in sel:
         c, parts = cost_of[r["id"]]
         ctx = r["i"] + r["cr"] + r["w5"] + r["w1"]
+        tk, tkn = tok_de(r), tokn_de(r)
         for k in ("i", "o", "th", "cr", "w5", "w1"):
             tot[k] += r[k]
         for k, v in parts.items():
             kind_cost[k] += v
         tot["cost"] += c
         tot["msgs"] += 1
+        tot["tok"] += tk
+        tot["tokn"] += tkn
         f = faixas[faixa_ctx(ctx)]
-        f["msgs"] += 1; f["cost"] += c
+        f["msgs"] += 1; f["cost"] += c; f["tok"] += tk; f["tokn"] += tkn
         proj = project_label(r["cwd"] or cwds.get(r["sid"]))
         for d, key in ((by_model, r["model"]), (by_proj, proj), (by_sess, r["sid"]), (by_entry, r["en"] or "?"), (by_eff, r["ef"] or "?")):
             e = d[key]
             e["cost"] += c; e["msgs"] += 1; e["out"] += r["o"]; e["cr"] += r["cr"]; e["inp"] += r["i"] + r["w5"] + r["w1"]
-        sm = sess_meta.setdefault(r["sid"], {"first": r["ts"], "last": r["ts"], "proj": proj, "maxctx": 0, "sub": 0.0})
+            e["tok"] += tk; e["tokn"] += tkn
+        sm = sess_meta.setdefault(r["sid"], {"first": r["ts"], "last": r["ts"], "proj": proj, "maxctx": 0, "sub": 0.0,
+                                             "subTok": 0, "subTokn": 0})
         sm["first"] = min(sm["first"], r["ts"]); sm["last"] = max(sm["last"], r["ts"]); sm["maxctx"] = max(sm["maxctx"], ctx)
         if r["ag"]:
-            sm["sub"] += c
+            sm["sub"] += c; sm["subTok"] += tk; sm["subTokn"] += tkn
+        # origem exclusiva de cada resposta: sob skill, em subagente (sem skill) ou conversa principal sem skill
+        cat = "skill" if r["sk"] else "sub" if r["ag"] else "main"
+        cg = cat_tot[cat]
+        cg["tok"] += tk; cg["tokn"] += tkn; cg["msgs"] += 1; cg["ctx"] += ctx; cg["out"] += r["o"]
+        dd = dias[dia_local(r["ts"])]
+        dd["tok"] += tk; dd["tokn"] += tkn; dd["i"] += r["i"]; dd["o"] += r["o"]; dd["cr"] += r["cr"]
+        dd["w"] += r["w5"] + r["w1"]; dd["msgs"] += 1; dd["cost"] += c; dd["sess"].add(r["sid"])
+        dd["maxCtx"] = max(dd["maxCtx"], ctx)
+        _soma3(dd["cat"][cat], tk, tkn)
+        if ctx >= 400000:
+            _soma3(dd["gt400"], tk, tkn)
         if r["sk"]:
+            skill_sess[r["sid"]].add(r["sk"])
+            _soma3(dd["sk"].setdefault(r["sk"], [0, 0, 0]), tk, tkn)
             e = by_skill[r["sk"]]
-            e["cost"] += c; e["msgs"] += 1; e["out"] += r["o"]; e["tok"] += ctx + r["o"]
+            e["cost"] += c; e["msgs"] += 1; e["out"] += r["o"]; e["tok"] += tk; e["tokn"] += tkn; e["ctx"] += ctx
         if r["ag"]:
             e = by_agent[(r["agt"] or "?")]
-            e["cost"] += c; e["msgs"] += 1; e["out"] += r["o"]; e["tok"] += ctx + r["o"]
-            e.setdefault("ids", set()) if False else None
+            e["cost"] += c; e["msgs"] += 1; e["out"] += r["o"]; e["tok"] += tk; e["tokn"] += tkn; e["ctx"] += ctx
         expensive.append((c, r, ctx))
     agent_runs = collections.defaultdict(set)
     for r in sel:
@@ -811,9 +831,11 @@ def aggregate(frm=0, to=None):
             agent_runs[r["agt"] or "?"].add(r["ag"])
 
     # ferramentas / MCP: peso no contexto -------------------------------------------------
-    tools = collections.defaultdict(lambda: {"calls": 0, "chars": 0, "errors": 0, "carry": 0.0, "write": 0.0, "turns": 0, "imgs": 0})
-    imgs = collections.defaultdict(lambda: {"n": 0, "tok": 0, "cost": 0.0})
-    relidos = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "cost": 0.0, "label": ""})
+    # "peso" em tokens = o item entra no contexto uma vez (tok) e é RELIDO do cache por cada resposta seguinte até a
+    # próxima compactação (rel). Em "sem cache lido" só conta o tok.
+    tools = collections.defaultdict(lambda: {"calls": 0, "chars": 0, "errors": 0, "carry": 0.0, "write": 0.0, "turns": 0, "imgs": 0, "rel": 0.0})
+    imgs = collections.defaultdict(lambda: {"n": 0, "tok": 0, "rel": 0.0, "cost": 0.0})
+    relidos = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "rel": 0.0, "cost": 0.0, "label": ""})
     skill_calls, agent_calls = collections.Counter(), collections.Counter()
     threads = build_threads(recs)
     for (sid, ag), msgs in threads.items():
@@ -845,6 +867,7 @@ def aggregate(frm=0, to=None):
                     t["calls"] += 1
                     if name == "Skill" and extra:
                         skill_calls[extra] += 1
+                        skill_sess[sid].add(extra)
                     if name in ("Agent", "Task") and extra:
                         agent_calls[extra] += 1
                     rr = res.get(tid)
@@ -856,24 +879,28 @@ def aggregate(frm=0, to=None):
                         cc = tok * after * p["cr"] / 1e6
                         t["write"] += cw
                         t["carry"] += cc
+                        t["rel"] += tok * after
                         if len(rr) > 2 and rr[2]:
                             t["imgs"] += rr[2]
                             im = imgs[(fam, tname)]
                             im["n"] += rr[2]; im["tok"] += rr[3]; im["cost"] += (cw + cc) * rr[3] * CHARS_PER_TOKEN / rr[0]
+                            im["rel"] += rr[3] * after
                         if relido and rr[0] >= 1000:
                             e = relidos[relido]
-                            e["n"] += 1; e["tok"] += tok; e["cost"] += cw + cc; e["label"] = tt[4]
+                            e["n"] += 1; e["tok"] += tok; e["rel"] += tok * after; e["cost"] += cw + cc; e["label"] = tt[4]
     tool_rows = []
     for (fam, tname), t in tools.items():
         tok = t["chars"] / CHARS_PER_TOKEN
-        tool_rows.append({"family": fam, "tool": tname, "calls": t["calls"], "resultTok": tok,
+        tool_rows.append({"family": fam, "tool": tname, "calls": t["calls"], "resultTok": tok, "tok": tok, "rel": t["rel"],
                           "avgTok": tok / t["calls"] if t["calls"] else 0, "errors": t["errors"],
                           "avgTurns": t["turns"] / t["calls"] if t["calls"] else 0, "imgs": t["imgs"],
                           "ctxCost": t["carry"] + t["write"]})
     fam_rows = {}
     for t in tool_rows:
-        f = fam_rows.setdefault(t["family"], {"family": t["family"], "calls": 0, "resultTok": 0.0, "ctxCost": 0.0, "tools": 0})
-        f["calls"] += t["calls"]; f["resultTok"] += t["resultTok"]; f["ctxCost"] += t["ctxCost"]; f["tools"] += 1
+        f = fam_rows.setdefault(t["family"], {"family": t["family"], "calls": 0, "resultTok": 0.0, "tok": 0.0, "rel": 0.0,
+                                              "ctxCost": 0.0, "tools": 0})
+        f["calls"] += t["calls"]; f["resultTok"] += t["resultTok"]; f["tok"] += t["tok"]; f["rel"] += t["rel"]
+        f["ctxCost"] += t["ctxCost"]; f["tools"] += 1
     # custo por servidor MCP atribuído (turnos em que o harness marcou o servidor)
     mcp_attr = collections.defaultdict(lambda: collections.Counter())
     for r in sel:
@@ -887,7 +914,7 @@ def aggregate(frm=0, to=None):
 
     # regravações do cache (item 1) e sessões paradas com contexto grande (item 2) ----------
     rw_causa = {c: {"causa": c, "n": 0, "cost": 0.0, "tok": 0} for c in CAUSAS}
-    rw_sess = collections.defaultdict(lambda: {"n": 0, "cost": 0.0, "maxCtx": 0})
+    rw_sess = collections.defaultdict(lambda: {"n": 0, "cost": 0.0, "tok": 0, "maxCtx": 0})
     rw_eventos = []
     paradas = []
     for (sid, ag), msgs in threads.items():
@@ -898,13 +925,15 @@ def aggregate(frm=0, to=None):
                 continue
             p, _ = price_for(r["model"], ctx_de(r))
             custo = (r["w1"] * p["w1"] + r["w5"] * p["w5"]) / 1e6
+            wt = r["w5"] + r["w1"]
             gap = (r["ts"] - msgs[j - 1]["ts"]) / 60000
             causa = causa_regravacao(gap, j in inicios)
             ctx = r["i"] + r["cr"] + r["w5"] + r["w1"]
-            e = rw_causa[causa]; e["n"] += 1; e["cost"] += custo; e["tok"] += r["w5"] + r["w1"]
+            e = rw_causa[causa]; e["n"] += 1; e["cost"] += custo; e["tok"] += wt
+            rd = dias[dia_local(r["ts"])]["rw"]; rd[0] += 1; rd[1] += wt
             if not causa.startswith("sem pausa") and causa != "compactação":
-                s = rw_sess[sid]; s["n"] += 1; s["cost"] += custo; s["maxCtx"] = max(s["maxCtx"], ctx)
-            rw_eventos.append((custo, r["ts"], sid, ctx, gap, causa))
+                s = rw_sess[sid]; s["n"] += 1; s["cost"] += custo; s["tok"] += wt; s["maxCtx"] = max(s["maxCtx"], ctx)
+            rw_eventos.append((wt, custo, r["ts"], sid, ctx, gap, causa))
         # sessão parada: só a conversa principal, contexto grande, não limpa, até 7 dias parada
         if ag or not msgs:
             continue
@@ -919,29 +948,32 @@ def aggregate(frm=0, to=None):
         paradas.append({"id": sid, "title": titles.get(sid) or sid[:8], "project": project_label(cwds.get(sid)),
                         "last": ult["ts"], "paradaMin": parada_min, "ctx": ctx_volta, "ttl": ttl,
                         "quente": parada_min < ttl, "minRestantes": max(ttl - parada_min, 0),
+                        "tokVolta": ctx_volta,
                         "custoVolta": ctx_volta * (p["w1"] if ttl == 60 else p["w5"]) / 1e6})
-    paradas.sort(key=lambda x: (not x["quente"], -x["custoVolta"]))
-    rw_total = {"n": sum(e["n"] for e in rw_causa.values()), "cost": sum(e["cost"] for e in rw_causa.values())}
+    paradas.sort(key=lambda x: (not x["quente"], -x["tokVolta"]))
+    rw_total = {"n": sum(e["n"] for e in rw_causa.values()), "cost": sum(e["cost"] for e in rw_causa.values()),
+                "tok": sum(e["tok"] for e in rw_causa.values())}
     rw_eventos.sort(reverse=True)
     regravacoes = {
         "total": rw_total,
-        "porCausa": [e for e in rw_causa.values() if e["n"]],
+        "porCausa": sorted((e for e in rw_causa.values() if e["n"]), key=lambda x: -x["tok"]),
         "porSessao": sorted(({"id": s, "title": titles.get(s) or s[:8], "project": project_label(cwds.get(s)), **v}
-                             for s, v in rw_sess.items()), key=lambda x: -x["cost"])[:15],
-        "maiores": [{"cost": c, "ts": ts, "id": s, "title": titles.get(s) or s[:8], "ctx": ctx, "gapMin": g, "causa": ca}
-                    for c, ts, s, ctx, g, ca in rw_eventos[:15]],
+                             for s, v in rw_sess.items()), key=lambda x: -x["tok"])[:15],
+        "maiores": [{"tok": wt, "cost": c, "ts": ts, "id": s, "title": titles.get(s) or s[:8], "ctx": ctx, "gapMin": g, "causa": ca}
+                    for wt, c, ts, s, ctx, g, ca in rw_eventos[:15]],
     }
 
     # releituras (item 6) ---------------------------------------------------------------------
-    rel_tool = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "cost": 0.0})
+    rel_tool = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "rel": 0.0, "cost": 0.0})
     rel_rows = []
     for (s, n, _), v in relidos.items():
         fam, tname = tool_group(n)
-        e = rel_tool[(fam, tname)]; e["n"] += v["n"]; e["tok"] += v["tok"]; e["cost"] += v["cost"]
+        e = rel_tool[(fam, tname)]; e["n"] += v["n"]; e["tok"] += v["tok"]; e["rel"] += v["rel"]; e["cost"] += v["cost"]
         rel_rows.append({"id": s, "title": titles.get(s) or s[:8], "family": fam, "tool": tname, **v})
-    rel_rows.sort(key=lambda x: -x["cost"])
-    releituras = {"total": {k: sum(v[k] for v in rel_tool.values()) for k in ("n", "tok", "cost")},
-                  "porFerramenta": sorted(({"family": f, "tool": t, **v} for (f, t), v in rel_tool.items()), key=lambda x: -x["cost"])[:20],
+    rel_rows.sort(key=lambda x: -(x["tok"] + x["rel"]))
+    releituras = {"total": {k: sum(v[k] for v in rel_tool.values()) for k in ("n", "tok", "rel", "cost")},
+                  "porFerramenta": sorted(({"family": f, "tool": t, **v} for (f, t), v in rel_tool.items()),
+                                          key=lambda x: -(x["tok"] + x["rel"]))[:20],
                   "maiores": rel_rows[:25]}
 
     # o que entra no contexto fora das ferramentas (item 7) e imagens coladas (item 5) -------
@@ -965,29 +997,36 @@ def aggregate(frm=0, to=None):
             return None
         mj = threads[(sid, ag or "")][j]
         p, _ = price_for(mj["model"], ctx_de(mj))
-        return tok * (p["w1"] if u1s[j] else p["w5"]) / 1e6 + tok * (ends[j] - j - 1) * p["cr"] / 1e6
+        rel = tok * (ends[j] - j - 1)  # tokens relidos do cache pelas respostas seguintes
+        return tok * (p["w1"] if u1s[j] else p["w5"]) / 1e6 + rel * p["cr"] / 1e6, rel
 
-    inj_cat = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "cost": 0.0})
-    inj_nome = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "cost": 0.0})
-    coladas = {"n": 0, "tok": 0, "cost": 0.0}
+    inj_cat = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "rel": 0.0, "cost": 0.0})
+    inj_nome = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "rel": 0.0, "cost": 0.0})
+    coladas = {"n": 0, "tok": 0, "rel": 0.0, "cost": 0.0}
+    skill_txt = collections.defaultdict(lambda: {"n": 0, "tok": 0.0})  # texto das skills carregadas, por nome do diretório
     for ts, sid, ag, cat, nome, chars, ni, it in inj:
         tok = chars / CHARS_PER_TOKEN
-        c = custo_contexto(sid, ag, ts, tok)
-        if c is None:
+        cr_ = custo_contexto(sid, ag, ts, tok)
+        if cr_ is None:
             continue
-        e = inj_cat[cat]; e["n"] += 1; e["tok"] += tok; e["cost"] += c
+        c, rel = cr_
+        e = inj_cat[cat]; e["n"] += 1; e["tok"] += tok; e["rel"] += rel; e["cost"] += c
         if nome:
-            e = inj_nome[(cat, nome)]; e["n"] += 1; e["tok"] += tok; e["cost"] += c
+            e = inj_nome[(cat, nome)]; e["n"] += 1; e["tok"] += tok; e["rel"] += rel; e["cost"] += c
+        if cat == "Texto de skill carregada" and nome:
+            skill_txt[nome]["n"] += 1; skill_txt[nome]["tok"] += tok
         if ni:
-            coladas["n"] += ni; coladas["tok"] += it; coladas["cost"] += c * it * CHARS_PER_TOKEN / chars
-    injetado = {"total": {k: sum(v[k] for v in inj_cat.values()) for k in ("n", "tok", "cost")},
-                "porCategoria": sorted(({"cat": k, **v} for k, v in inj_cat.items()), key=lambda x: -x["cost"]),
-                "porNome": sorted(({"cat": c, "nome": n, **v} for (c, n), v in inj_nome.items()), key=lambda x: -x["cost"])[:30]}
-    img_rows = sorted(({"origem": (f + " · " if f != "(nativas)" else "") + t, **v} for (f, t), v in imgs.items()), key=lambda x: -x["cost"])
+            f_img = it * CHARS_PER_TOKEN / chars
+            coladas["n"] += ni; coladas["tok"] += it; coladas["rel"] += rel * f_img; coladas["cost"] += c * f_img
+    peso = lambda x: -(x["tok"] + x["rel"])
+    injetado = {"total": {k: sum(v[k] for v in inj_cat.values()) for k in ("n", "tok", "rel", "cost")},
+                "porCategoria": sorted(({"cat": k, **v} for k, v in inj_cat.items()), key=peso),
+                "porNome": sorted(({"cat": c, "nome": n, **v} for (c, n), v in inj_nome.items()), key=peso)[:30]}
+    img_rows = sorted(({"origem": (f + " · " if f != "(nativas)" else "") + t, **v} for (f, t), v in imgs.items()), key=peso)
     if coladas["n"]:
         img_rows.append({"origem": "coladas na conversa", **coladas})
-        img_rows.sort(key=lambda x: -x["cost"])
-    imagens = {"total": {k: sum(v[k] for v in img_rows) for k in ("n", "tok", "cost")}, "porOrigem": img_rows[:20]}
+        img_rows.sort(key=peso)
+    imagens = {"total": {k: sum(v[k] for v in img_rows) for k in ("n", "tok", "rel", "cost")}, "porOrigem": img_rows[:20]}
 
     # piso fixo: contexto da 1ª resposta de cada conversa (item 8) -----------------------------
     piso_dia, piso_origem, piso_sub = (collections.defaultdict(list) for _ in range(3))
@@ -1017,6 +1056,7 @@ def aggregate(frm=0, to=None):
     for c in comp_rows:
         e = comp_tot.setdefault(c["trigger"], {"trigger": c["trigger"], "n": 0, "pre": 0, "post": 0})
         e["n"] += 1; e["pre"] += c["pre"]; e["post"] += c["post"]
+        dias[dia_local(c["ts"])]["comp"] += 1
     for e in comp_tot.values():
         e["preMedio"], e["postMedio"] = e.pop("pre") / e["n"], e.pop("post") / e["n"]
     compactacoes = {"porGatilho": sorted(comp_tot.values(), key=lambda x: -x["n"]), "lista": comp_rows[:40]}
@@ -1025,9 +1065,11 @@ def aggregate(frm=0, to=None):
     def sess_row(sid, e):
         m = sess_meta[sid]
         return {"id": sid, "title": titles.get(sid) or sid[:8], "project": m["proj"], "first": m["first"], "last": m["last"],
-                "cost": e["cost"], "msgs": e["msgs"], "out": e["out"], "maxCtx": m["maxctx"], "subCost": m["sub"],
+                "cost": e["cost"], "tok": e["tok"], "tokn": e["tokn"], "msgs": e["msgs"], "out": e["out"], "maxCtx": m["maxctx"],
+                "subCost": m["sub"], "subTok": m["subTok"], "subTokn": m["subTokn"],
+                "skills": sorted(skill_sess.get(sid, ()))[:6], "nSkills": len(skill_sess.get(sid, ())),
                 "cacheShare": e["cr"] / (e["cr"] + e["inp"]) if (e["cr"] + e["inp"]) else 0}
-    sess_rows = sorted((sess_row(s, e) for s, e in by_sess.items()), key=lambda x: -x["cost"])
+    sess_rows = sorted((sess_row(s, e) for s, e in by_sess.items()), key=lambda x: -x["tok"])
 
     def plain(d, extra=None):
         out = []
@@ -1036,18 +1078,37 @@ def aggregate(frm=0, to=None):
             if extra:
                 row.update(extra(k))
             out.append(row)
-        return sorted(out, key=lambda x: -x.get("cost", 0))
+        return sorted(out, key=lambda x: -x.get("tok", 0))
 
-    skills = plain(by_skill, lambda k: {"invocations": skill_calls.get(k, 0)})
+    # sessões com skill acionada x sem nenhuma: só correlação (sessões com skill costumam ser as mais longas)
+    sess_cmp = {g: {"n": 0, "tok": 0, "tokn": 0, "msgs": 0} for g in ("com", "sem")}
+    for sid, e in by_sess.items():
+        g = sess_cmp["com" if skill_sess.get(sid) else "sem"]
+        g["n"] += 1; g["tok"] += e["tok"]; g["tokn"] += e["tokn"]; g["msgs"] += e["msgs"]
+    categorias = {c: dict(v) for c, v in cat_tot.items()}
+
+    def info_skill(k):
+        sess_n = sum(1 for s in skill_sess.values() if k in s)
+        txt = skill_txt.get(k.split(":")[-1], {"n": 0, "tok": 0.0})
+        return {"invocations": skill_calls.get(k, 0), "sessions": sess_n, "txtTok": txt["tok"], "txtN": txt["n"]}
+    skills = plain(by_skill, info_skill)
     for k, n in skill_calls.items():
         if k not in by_skill:
-            skills.append({"key": k, "cost": 0, "msgs": 0, "out": 0, "tok": 0, "invocations": n})
+            skills.append({"key": k, "cost": 0, "msgs": 0, "out": 0, "tok": 0, "tokn": 0, "ctx": 0, **info_skill(k)})
+    skills.sort(key=lambda x: (-x["tok"], -x["invocations"]))
     agents = plain(by_agent, lambda k: {"runs": len(agent_runs.get(k, ())), "calls": agent_calls.get(k, 0)})
 
-    expensive.sort(key=lambda x: -x[0])
-    exp_rows = [{"ts": r["ts"], "cost": c, "ctx": ctx, "out": r["o"], "model": r["model"], "sid": r["sid"], "rw": regravou(r),
-                 "title": titles.get(r["sid"]) or r["sid"][:8], "tools": [t[1] for t in r["tools"]][:4], "sub": bool(r["ag"])}
-                for c, r, ctx in expensive[:15]]
+    def linha_cara(c, r, ctx):
+        return {"ts": r["ts"], "cost": c, "tok": tok_de(r), "tokn": tokn_de(r), "ctx": ctx, "out": r["o"], "model": r["model"],
+                "sid": r["sid"], "rw": regravou(r), "title": titles.get(r["sid"]) or r["sid"][:8],
+                "tools": [t[1] for t in r["tools"]][:4], "sub": bool(r["ag"]), "sk": r["sk"]}
+    # as maiores respostas nas duas contagens (todos os tokens e sem cache lido): o painel escolhe
+    maiores = {}
+    for chave in (lambda x: -tok_de(x[1]), lambda x: -tokn_de(x[1])):
+        for c, r, ctx in sorted(expensive, key=chave)[:15]:
+            maiores[r["id"]] = (c, r, ctx)
+    exp_rows = [linha_cara(*v) for v in maiores.values()]
+    exp_rows.sort(key=lambda x: -x["tok"])
 
     # calibração vs. custo registrado pelo próprio Claude Code --------------------------------
     calib = collections.defaultdict(lambda: {"recorded": 0.0, "computed": 0.0, "sessions": 0})
@@ -1078,6 +1139,8 @@ def aggregate(frm=0, to=None):
             sem_preco[m]["registradoUSD"] += rec
 
     cache_den = tot["cr"] + tot["i"] + tot["w5"] + tot["w1"]
+    dias_rows = [{**{k: v for k, v in d.items() if k != "sess"}, "dia": dia, "sess": len(d["sess"])}
+                 for dia, d in sorted(dias.items()) if dia != "?"]
     return {
         "generatedAt": now, "range": [frm, to], "files": nfiles, "messages": len(recs), "scanSeconds": STORE.scan_seconds,
         "unknownModels": unknown_models, "semPreco": sorted(sem_preco.values(), key=lambda x: -x["registradoUSD"]),
@@ -1090,8 +1153,9 @@ def aggregate(frm=0, to=None):
         "expensive": exp_rows, "calibration": [dict(model=m, **v) for m, v in calib.items()],
         "faixasContexto": [faixas[n] for _, _, n in FAIXAS_CTX], "regravacoes": regravacoes, "sessoesParadas": paradas,
         "releituras": releituras, "injetado": injetado, "imagens": imagens, "piso": piso, "compactacoes": compactacoes,
+        "dias": dias_rows, "categorias": categorias, "sessCmp": sess_cmp,
         "pricing": PRICING["models"], "pricingTiers": PRICING.get("tiers", {}), "pricingSources": PRICING.get("sources", {}),
-        "env": env_info(recs), "fx": get_fx(), "rateLimits": rate_limits(),
+        "fx": get_fx(), "rateLimits": rate_limits(),
         "dados": STORE.info(),
     }
 
@@ -1100,20 +1164,96 @@ def session_detail(sid):
     recs, res, titles, costs, cwds, _ = STORE.snapshot()
     msgs = sorted((r for r in recs if r["sid"] == sid), key=lambda r: r["ts"])
     main = [r for r in msgs if not r["ag"]]
-    turns, cum = [], 0.0
+    turns, cum, cum_tok, cum_tokn = [], 0.0, 0, 0
     prev = 0
     for r in msgs:
         c, _ = msg_cost(r)
         cum += c
+        cum_tok += tok_de(r)
+        cum_tokn += tokn_de(r)
         ctx = r["i"] + r["cr"] + r["w5"] + r["w1"]
         comp = bool(not r["ag"] and prev > 20000 and ctx < 0.6 * prev)
         if not r["ag"]:
             prev = ctx
         big = sorted(((res.get(t[0], [0, 0])[0] / CHARS_PER_TOKEN, t[1]) for t in r["tools"]), reverse=True)[:2]
         turns.append({"ts": r["ts"], "ctx": ctx, "out": r["o"], "cost": c, "cum": cum, "sub": bool(r["ag"]), "compact": comp,
+                      "tok": tok_de(r), "tokn": tokn_de(r), "cumTok": cum_tok, "cumTokn": cum_tokn, "sk": r["sk"],
                       "rw": bool(turns) and regravou(r),
                       "tools": [t[1] for t in r["tools"]][:3], "bigResult": [[round(a), b] for a, b in big if a > 0]})
     return {"id": sid, "title": titles.get(sid) or sid[:8], "project": project_label(cwds.get(sid)), "turns": turns, "mainTurns": len(main)}
+
+
+def dia_detalhe(dia):
+    """Tudo o que explica um dia: origem (sem skill / sob skill / subagente), skills, sessões, projetos, horas,
+    ferramentas, regravações de cache e respostas com contexto acima de 400 mil. Calculado na hora, só para o dia pedido."""
+    recs, res, titles, costs, cwds, _ = STORE.snapshot()
+    inj, comp = STORE._extras
+    sel = sorted((r for r in recs if dia_local(r["ts"]) == dia), key=lambda r: r["ts"])
+    d = novo_dia()
+    horas = [[0, 0] for _ in range(24)]
+    sess = {}
+    proj = collections.defaultdict(lambda: [0, 0, 0])
+    modelo = collections.defaultdict(lambda: [0, 0, 0])
+    ferr = collections.defaultdict(lambda: {"calls": 0, "tok": 0.0, "fam": ""})
+    skill_calls = collections.Counter()
+    for r in sel:
+        tk, tkn = tok_de(r), tokn_de(r)
+        ctx = ctx_de(r)
+        d["tok"] += tk; d["tokn"] += tkn; d["i"] += r["i"]; d["o"] += r["o"]; d["cr"] += r["cr"]; d["w"] += r["w5"] + r["w1"]
+        d["msgs"] += 1; d["cost"] += msg_cost(r)[0]; d["sess"].add(r["sid"]); d["maxCtx"] = max(d["maxCtx"], ctx)
+        cat = "skill" if r["sk"] else "sub" if r["ag"] else "main"
+        _soma3(d["cat"][cat], tk, tkn)
+        if ctx >= 400000:
+            _soma3(d["gt400"], tk, tkn)
+        if r["sk"]:
+            _soma3(d["sk"].setdefault(r["sk"], [0, 0, 0]), tk, tkn)
+        h = datetime.fromtimestamp(r["ts"] / 1000).hour
+        horas[h][0] += tk; horas[h][1] += tkn
+        s = sess.setdefault(r["sid"], {"id": r["sid"], "title": titles.get(r["sid"]) or r["sid"][:8],
+                                       "project": project_label(r["cwd"] or cwds.get(r["sid"])), "tok": 0, "tokn": 0,
+                                       "msgs": 0, "maxCtx": 0, "subTok": 0, "subTokn": 0, "first": r["ts"], "last": r["ts"],
+                                       "skills": set(), "tokSkill": 0, "tokKnSkill": 0})
+        s["tok"] += tk; s["tokn"] += tkn; s["msgs"] += 1; s["maxCtx"] = max(s["maxCtx"], ctx)
+        s["first"] = min(s["first"], r["ts"]); s["last"] = max(s["last"], r["ts"])
+        if r["ag"]:
+            s["subTok"] += tk; s["subTokn"] += tkn
+        if r["sk"]:
+            s["skills"].add(r["sk"]); s["tokSkill"] += tk; s["tokKnSkill"] += tkn
+        for dct, key in ((proj, project_label(r["cwd"] or cwds.get(r["sid"]))), (modelo, r["model"])):
+            _soma3(dct[key], tk, tkn)
+        for t in r["tools"]:
+            nm = t[1]
+            if nm == "Skill" and t[2]:
+                skill_calls[t[2]] += 1
+                s["skills"].add(t[2])
+            fam, tname = tool_group(nm)
+            f = ferr[(fam, tname)]
+            f["calls"] += 1
+            f["fam"] = fam
+            rr = res.get(t[0])
+            if rr:
+                f["tok"] += rr[0] / CHARS_PER_TOKEN
+    # regravações e compactações do dia: precisam da resposta anterior da mesma conversa
+    for msgs in build_threads(recs).values():
+        for j in range(1, len(msgs)):
+            r = msgs[j]
+            if dia_local(r["ts"]) == dia and regravou(r):
+                d["rw"][0] += 1
+                d["rw"][1] += r["w5"] + r["w1"]
+    d["comp"] = sum(1 for c in comp if dia_local(c[0]) == dia)
+    skills = [{"key": k, "tok": v[0], "tokn": v[1], "msgs": v[2], "invocations": skill_calls.get(k, 0)} for k, v in d["sk"].items()]
+    for k, n in skill_calls.items():
+        if k not in d["sk"]:
+            skills.append({"key": k, "tok": 0, "tokn": 0, "msgs": 0, "invocations": n})
+    skills.sort(key=lambda x: (-x["tok"], -x["invocations"]))
+    pack = lambda dct, nome: sorted(({nome: k, "tok": v[0], "tokn": v[1], "msgs": v[2]} for k, v in dct.items()), key=lambda x: -x["tok"])
+    out = {k: v for k, v in d.items() if k not in ("sess", "sk")}
+    out.update({"dia": dia, "sess": len(d["sess"]), "skills": skills, "horas": horas,
+                "sessoes": sorted(({**s, "skills": sorted(s["skills"])} for s in sess.values()), key=lambda x: -x["tok"])[:15],
+                "projetos": pack(proj, "key")[:8], "modelos": pack(modelo, "key"),
+                "ferramentas": sorted(({"tool": t, "family": f["fam"], "calls": f["calls"], "tok": f["tok"]}
+                                       for (fam, t), f in ferr.items()), key=lambda x: -x["tok"])[:8]})
+    return out
 
 
 DIA_MS = 86400000
@@ -1149,35 +1289,41 @@ def export_summary(days=30):
     keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "blocks", "activeBlock", "peakBlock",
             "calibration", "pricing", "pricingTiers", "unknownModels", "semPreco", "charsPerToken", "messages", "range", "sessionCount")
     out = {k: d[k] for k in keep}
-    out["schema"] = 2
+    out["schema"] = 3
     out["generatedAt"] = now
     out["periodDays"] = days
-    # linha do tempo: um ponto por dia (UTC), não por hora
+    # linha do tempo: um ponto por dia (UTC), não por hora: [custo, tokens, respostas, tokens novos]
     cut = (now - 120 * 864e5) // 3600000
     diario = {}
     for k, v in d["hourly"].items():
         if int(k) >= cut:
-            e = diario.setdefault(str(int(k) * 3600000 // DIA_MS), [0.0, 0, 0])
-            e[0] += v[0]; e[1] += v[1]; e[2] += v[2]
+            e = diario.setdefault(str(int(k) * 3600000 // DIA_MS), [0.0, 0, 0, 0])
+            e[0] += v[0]; e[1] += v[1]; e[2] += v[2]; e[3] += v[3]
     out["diario"] = {k: v for k, v in sorted(diario.items())}
-    out["sessions"] = [{"n": i + 1, "first": s["first"], "last": s["last"], "cost": s["cost"], "msgs": s["msgs"],
-                        "out": s["out"], "maxCtx": s["maxCtx"], "cacheShare": s["cacheShare"], "subCost": s["subCost"]}
+    # por dia (fuso local): só números por origem, sem nomes de skill
+    out["dias"] = [{"tok": x["tok"], "tokn": x["tokn"], "msgs": x["msgs"], "sess": x["sess"], "cat": x["cat"],
+                    "nSkills": len(x["sk"]), "gt400": x["gt400"], "rw": x["rw"], "comp": x["comp"]} for x in d["dias"]]
+    out["categorias"] = d["categorias"]
+    out["sessCmp"] = d["sessCmp"]
+    out["sessions"] = [{"n": i + 1, "first": s["first"], "last": s["last"], "cost": s["cost"], "tok": s["tok"], "tokn": s["tokn"],
+                        "msgs": s["msgs"], "out": s["out"], "maxCtx": s["maxCtx"], "cacheShare": s["cacheShare"],
+                        "subCost": s["subCost"], "subTok": s["subTok"], "subTokn": s["subTokn"], "nSkills": s["nSkills"]}
                        for i, s in enumerate(d["sessions"][:100])]
-    out["byProject"] = [{"cost": p["cost"], "msgs": p["msgs"]} for p in d["byProject"][:20]]
+    out["byProject"] = [{"cost": p["cost"], "tok": p["tok"], "tokn": p["tokn"], "msgs": p["msgs"]} for p in d["byProject"][:20]]
 
     def so_nativa(nome):
         return nome if nome and not nome.startswith("mcp__") else "MCP"
-    out["expensive"] = [{**{k: e[k] for k in ("ts", "cost", "ctx", "out", "model", "sub", "rw")},
+    out["expensive"] = [{**{k: e[k] for k in ("ts", "cost", "tok", "tokn", "ctx", "out", "model", "sub", "rw")},
                          "tools": [so_nativa(t) for t in e["tools"]]} for e in d["expensive"][:10]]
     # skills e subagentes: sem nomes de skill; subagente só se for nativo
-    out["skills"] = {"qtd": len(d["skills"]), **_soma(d["skills"], ("cost", "msgs", "out", "invocations"))}
+    out["skills"] = {"qtd": len(d["skills"]), **_soma(d["skills"], ("cost", "tok", "tokn", "msgs", "out", "invocations"))}
     nat = [a for a in d["agents"] if a["key"] in AGENTES_NATIVOS]
     pers = [a for a in d["agents"] if a["key"] not in AGENTES_NATIVOS]
-    out["agents"] = nat + ([{"key": "(personalizados)", **_soma(pers, ("cost", "msgs", "out", "runs", "calls"))}] if pers else [])
+    out["agents"] = nat + ([{"key": "(personalizados)", **_soma(pers, ("cost", "tok", "tokn", "msgs", "out", "runs", "calls"))}] if pers else [])
     # ferramentas: nativas pelo nome; MCP agrupado por servidor anônimo
     mcp_ids = {f["family"]: f"MCP #{i + 1}" for i, f in enumerate(x for x in d["families"] if x["family"] != "(nativas)")}
     out["families"] = [{**f, "family": mcp_ids.get(f["family"], f["family"])} for f in d["families"]]
-    campos = ("calls", "resultTok", "errors", "imgs", "ctxCost")
+    campos = ("calls", "resultTok", "tok", "rel", "errors", "imgs", "ctxCost")
     out["tools"] = [t for t in d["tools"] if t["family"] == "(nativas)"]
     for fam, rot in mcp_ids.items():
         rows = [t for t in d["tools"] if t["family"] == fam]
@@ -1188,9 +1334,9 @@ def export_summary(days=30):
     rg = d["regravacoes"]
     out["faixasContexto"] = d["faixasContexto"]
     out["regravacoes"] = {"total": rg["total"], "porCausa": rg["porCausa"],
-                          "porSessao": [{k: s[k] for k in ("n", "cost", "maxCtx")} for s in rg["porSessao"]],
-                          "maiores": [{k: e[k] for k in ("cost", "ts", "ctx", "gapMin", "causa")} for e in rg["maiores"]]}
-    out["sessoesParadas"] = [{k: s[k] for k in ("paradaMin", "ctx", "ttl", "quente", "custoVolta")} for s in d["sessoesParadas"]]
+                          "porSessao": [{k: s[k] for k in ("n", "cost", "tok", "maxCtx")} for s in rg["porSessao"]],
+                          "maiores": [{k: e[k] for k in ("cost", "tok", "ts", "ctx", "gapMin", "causa")} for e in rg["maiores"]]}
+    out["sessoesParadas"] = [{k: s[k] for k in ("paradaMin", "ctx", "ttl", "quente", "custoVolta", "tokVolta")} for s in d["sessoesParadas"]]
     rl = d["releituras"]
     out["releituras"] = {"total": rl["total"], "porFerramenta": [
         {**r, "family": mcp_ids.get(r["family"], r["family"]), "tool": r["tool"] if r["family"] == "(nativas)" else "(todas)"}
@@ -1262,7 +1408,7 @@ class Handler(BaseHTTPRequestHandler):
                 # biblioteca de gráficos embutida (Apache 2.0): o painel não busca nada na internet
                 with open(os.path.join(RES, "vendor", "echarts.min.js"), "rb") as fh:
                     return self._send(200, fh.read(), "text/javascript; charset=utf-8")
-            if u.path in ("/api/data", "/api/session", "/api/export") and not READY.is_set():
+            if u.path in ("/api/data", "/api/session", "/api/dia", "/api/export") and not READY.is_set():
                 feitos, total = STORE.prog
                 return self._send(200, json.dumps({"loading": True, "done": feitos, "total": total}).encode(), "application/json")
             if u.path == "/api/data":
@@ -1272,6 +1418,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/session":
                 STORE.scan()
                 return self._send(200, json.dumps(session_detail(q.get("id", [""])[0])).encode(), "application/json")
+            if u.path == "/api/dia":
+                dia = q.get("d", [""])[0]
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dia):
+                    raise ParametroInvalido("parametro 'd' deve ser AAAA-MM-DD")
+                STORE.scan()
+                return self._send(200, json.dumps(dia_detalhe(dia)).encode(), "application/json")
             if u.path == "/api/pricing":
                 return self._send(200, json.dumps(PRICING).encode(), "application/json")
             if u.path == "/favicon.ico":
@@ -1357,12 +1509,6 @@ def main():
             print(f"ATENÇÃO: a pasta '{rot}' de pastas.txt não foi encontrada.", flush=True)
         for m in sorted({x["model"] for x in aggregate()["semPreco"]}):
             print(f"ATENÇÃO: modelo sem preço em pricing.json: {m} (o custo dele fica de fora dos totais).", flush=True)
-        for e in env_info(STORE.snapshot()[0])["interfaces"]:
-            if e["antiga"]:
-                quando = datetime.fromtimestamp(e["ultimoUso"] / 1000).strftime("%d/%m %H:%M")
-                print(f"ATENÇÃO: o Claude Code do {e['interface']} estava na versão {e['versao']} no último uso ({quando}); "
-                      f"mínima recomendada {env_info([])['minima']}. Para atualizar, {DICA_ATUALIZAR.get(e['interface'], 'atualize essa instalação')}.",
-                      flush=True)
 
     threading.Thread(target=primeira_leitura, daemon=True).start()
     if not a.no_browser:

@@ -89,8 +89,10 @@ main.busy{opacity:.55}
 .g > div > .card{height:100%}
 .c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;margin-bottom:18px}
+.tiles.t5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.tiles.t5 .val{font-size:30px}
 @container (max-width:1099px){.c3,.c4,.c5,.c6,.c7,.c8{grid-column:span 12}.c6k{grid-column:span 6}}
-@container (max-width:1000px){.tiles{grid-template-columns:1fr 1fr}}
+@container (max-width:1000px){.tiles,.tiles.t5{grid-template-columns:1fr 1fr}}
 @container (max-width:700px){.c6k{grid-column:span 12}}
 
 /* ---------- cards ---------- */
@@ -218,10 +220,8 @@ tr.click:hover td{background:var(--hover)}
 .banner.bad{background:var(--bad-bg);color:var(--t1)}.banner.bad > svg{color:var(--bad-t)}
 .banner .bd{flex:1;min-width:0}
 .banner .vh{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
-.banner .vh .badge,.vers .badge{background:var(--surface)}
 .banner .vs{margin-top:6px;color:var(--t2)}
 .btn.sm{height:34px;padding:0 14px;font-size:13.5px;flex:none}
-.vers{display:inline-flex;flex-wrap:wrap;gap:8px;margin-left:4px}
 
 /* sessões quentes */
 .hot{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-bottom:6px}
@@ -262,6 +262,20 @@ tr.click:hover td{background:var(--hover)}
 .fld span{display:block;font-weight:600;font-size:14px;margin-bottom:6px}
 .fld input{width:100%;height:38px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--surface2)}
 .fld small{display:block;color:var(--t2);font-size:13px;margin-top:6px;line-height:1.4}
+
+/* comparar dias e diagnóstico */
+.cmpbar{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px}
+.cmpbar label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:var(--t2)}
+.cmpbar select{height:38px;min-width:190px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--surface2)}
+.cmpbar .x{padding-bottom:9px;color:var(--t3);font-weight:700}
+.diag{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.diag li{display:flex;gap:12px;align-items:flex-start;padding:11px 14px;border-radius:12px;background:var(--surface2);font-size:14.5px;line-height:1.5}
+.diag li svg{flex:none;margin-top:2px;color:var(--t3)}
+.diag li.warn{background:var(--warn-bg)}.diag li.warn svg{color:var(--warn-t)}
+.diag li.good{background:var(--good-bg)}.diag li.good svg{color:var(--good-t)}
+.why{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--acc-soft);color:var(--t1);font-size:14.5px;line-height:1.55}
+.why b{font-weight:650}
+.dot-s{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:baseline}
 </style>
 </head>
 <body>
@@ -269,21 +283,21 @@ tr.click:hover td{background:var(--hover)}
   <aside id="side">
     <div class="brand"><div class="logo" id="logo"></div><div><b>Monitor de tokens</b><span>Claude Code · local</span></div></div>
     <nav id="tabs" aria-label="Telas"></nav>
-    <div class="side-foot"><span id="fx"></span><span id="status" class="live"><i class="dot load"></i>carregando…</span></div>
+    <div class="side-foot"><span id="status" class="live"><i class="dot load"></i>carregando…</span></div>
   </aside>
   <div id="body">
     <header id="top">
       <div class="ttl"><h1 id="pgTitle">Visão geral</h1><p id="pgSub"></p></div>
       <div class="ctrls">
         <div class="seg" id="range" role="group" aria-label="Período"></div>
-        <div class="seg" id="cur" role="group" aria-label="Moeda"><button data-c="USD">US$</button><button data-c="BRL">R$</button></div>
+        <div class="seg" id="met" role="group" aria-label="O que contar"><button data-m="all">Todos os tokens</button><button data-m="new">Sem cache lido</button></div>
         <a class="btn" id="expBtn" href="/api/export?dias=30" download></a>
         <button class="btn ico" id="setBtn" aria-label="Ajustes"></button>
         <button class="btn ico" id="themeBtn" aria-label="Trocar tema"></button>
         <div class="pop" id="settings" hidden>
           <h3>Ajustes</h3>
-          <label class="fld"><span>Assento (US$ por mês)</span><input id="seatIn" type="number" min="0" step="1" placeholder="opcional"><small>Quanto você paga pelo plano. Com ele, a Visão geral mostra quantas vezes o consumo equivalente passa do valor do assento.</small></label>
-          <label class="fld" style="margin-bottom:0"><span>Cota do bloco de 5 horas (US$)</span><input id="limitIn" type="number" min="0" step="1" placeholder="sem cota"><small>Um valor seu, para ver o bloco em %. O painel <b>não sabe</b> o limite real do plano: ele não está nos logs.</small></label>
+          <label class="fld"><span>Cota do bloco de 5 horas (milhões de tokens)</span><input id="limitIn" type="number" min="0" step="1" placeholder="sem cota"><small>Um valor seu, para ver o bloco em %, na contagem escolhida no topo (todos os tokens ou sem cache lido). O painel <b>não sabe</b> o limite real do plano: ele não está nos logs.</small></label>
+          <label class="fld" style="margin-bottom:0"><span>Assento (US$ por mês)</span><input id="seatIn" type="number" min="0" step="1" placeholder="opcional"><small>Só para a aba “US$ e dados”: compara o consumo equivalente com o que você paga.</small></label>
         </div>
       </div>
     </header>
@@ -332,6 +346,8 @@ const ICON={
  folder:'<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
  wrench:'<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 1-2-2z"/>',
  flame:'<path d="M12 21a6.5 6.5 0 0 0 6.5-6.5c0-4-3-6-4-9.5-2 2-2.5 3.5-2.5 5-1-1-1.5-2-1.5-3.5-2.5 2-5 5-5 8A6.5 6.5 0 0 0 12 21z"/>',
+ calendar:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+ scale:'<path d="M12 4v16M6 20h12"/><path d="M5 7h14"/><path d="M5 7l-2.5 6a2.8 2.8 0 0 0 5 0z"/><path d="M19 7l-2.5 6a2.8 2.8 0 0 0 5 0z"/>',
 };
 const ic=(n,cls='i')=>`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]||''}</svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -349,15 +365,6 @@ function fmtN(n){n=+n||0;const a=Math.abs(n);
   return NF0.format(n)}
 const fmtInt=n=>NF0.format(+n||0);
 const fmtNax=n=>fmtN(n).replace(/,0(?= )/,'');
-let D=null,FX=null,cur=localStorage.mcur==='BRL'?'BRL':'USD';
-const isBRL=()=>cur==='BRL'&&!!FX;
-const sym=()=>isBRL()?'R$':'US$';
-const conv=v=>(+v||0)*(isBRL()?FX.rate:1);
-function fmtC(usd){const v=conv(usd),a=Math.abs(v);return sym()+' '+(a>=100?NF0:a>=.1||a===0?NF2:NF3).format(v)}
-function fmtCax(usd){const v=conv(usd),a=Math.abs(v);
-  if(a>=1e3)return sym()+' '+NF1.format(v/1e3).replace(/,0$/,'')+' mil';
-  return sym()+' '+(a>=10||a===0?NF0:NF1).format(v)}
-function fmtOther(usd){if(!FX)return '';return isBRL()?'≈ US$ '+(usd>=100?NF0:NF2).format(usd):'≈ R$ '+(usd*FX.rate>=100?NF0:NF2).format(usd*FX.rate)}
 const fmtP=n=>NF1.format((+n||0)*100)+'%';
 const fmtD=ms=>new Date(ms).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',','');
 const fmtHM=ms=>new Date(ms).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
@@ -372,26 +379,78 @@ const EFFORT=[['low','baixo'],['medium','médio'],['high','alto'],['xhigh','muit
 const sev=p=>p>=.9?'bad':p>=.7?'warn':'';
 const sevVar=p=>p>=.9?'var(--bad)':p>=.7?'var(--warn)':'var(--acc)';
 const famName=f=>f==='(nativas)'?'Nativas do Claude Code':f;
+const shortSk=k=>String(k||'').split(':').pop();
 function toolCell(n){const m=/^mcp__(.+?)__(.+)$/.exec(n||'');if(!m)return `<span class="tt">${esc(n)}</span>`;
   const srv=m[1].replace(/^(claude_ai_|plugin_[^_]+_)/,'');return `<span class="tt">${esc(m[2])}</span><span class="ts">${esc(srv)} · MCP</span>`}
 
+/* ---------- a medida: TOKENS ----------
+   "Todos os tokens": entrada + saída + cache lido + cache gravado (o que o Claude Code registra).
+   "Sem cache lido": só o trabalho novo (entrada, saída e gravação de cache). A leitura de cache costuma ser ~98% do total
+   e mede só o tamanho do contexto relido a cada resposta.
+   Dólar e real ficam SÓ na aba "US$ e dados". */
+let metric=localStorage.mmetric==='new'?'new':'all';
+const isNew=()=>metric==='new';
+const tk=o=>+(o&&(isNew()?o.tokn:o.tok))||0;              // volume (linhas com tok = todos, tokn = sem cache lido)
+const tkA=a=>+(a&&a[isNew()?1:0])||0;                      // idem, para arrays [tok, tokn, respostas]
+const pk=o=>(+o.tok||0)+(isNew()?0:(+o.rel||0));           // peso no contexto: entrou uma vez (tok) + relido do cache (rel)
+const tokWord=()=>isNew()?'tokens novos':'tokens';
+
+/* dólar/real (só aba US$) */
+let D=null,FX=null,cur=localStorage.mcur==='BRL'?'BRL':'USD';
+const isBRL=()=>cur==='BRL'&&!!FX;
+const sym=()=>isBRL()?'R$':'US$';
+const conv=v=>(+v||0)*(isBRL()?FX.rate:1);
+function fmtC(usd){const v=conv(usd),a=Math.abs(v);return sym()+' '+(a>=100?NF0:a>=.1||a===0?NF2:NF3).format(v)}
+function fmtCax(usd){const v=conv(usd),a=Math.abs(v);
+  if(a>=1e3)return sym()+' '+NF1.format(v/1e3).replace(/,0$/,'')+' mil';
+  return sym()+' '+(a>=10||a===0?NF0:NF1).format(v)}
+function fmtOther(usd){if(!FX)return '';return isBRL()?'≈ US$ '+(usd>=100?NF0:NF2).format(usd):'≈ R$ '+(usd*FX.rate>=100?NF0:NF2).format(usd*FX.rate)}
+
+/* dias (AAAA-MM-DD, fuso local) */
+const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const dayShort=s=>pd(s).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'}).replace('.','');
+const dayLong=s=>pd(s).toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
+const dayLab=s=>pd(s).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+const EMPTYDAY=k=>({dia:k,tok:0,tokn:0,i:0,o:0,cr:0,w:0,msgs:0,cost:0,maxCtx:0,sess:0,cat:{main:[0,0,0],skill:[0,0,0],sub:[0,0,0]},sk:{},gt400:[0,0,0],rw:[0,0],comp:0});
+function diasFull(){
+  const rows=D.dias||[];if(!rows.length)return [];
+  const m=new Map(rows.map(r=>[r.dia,r])),out=[],frm=D.range[0];
+  let a=pd(rows[0].dia);if(frm){const f=new Date(frm);f.setHours(0,0,0,0);if(f>a)a=f}
+  const end=new Date();end.setHours(0,0,0,0);
+  for(const d=new Date(a);d<=end;d.setDate(d.getDate()+1)){const k=ymd(d);out.push(m.get(k)||EMPTYDAY(k))}
+  return out}
+function baseDia(){
+  const R=(D.dias||[]).filter(r=>tk(r)>0),n=R.length;
+  const tot=R.reduce((a,r)=>a+tk(r),0),msgs=R.reduce((a,r)=>a+r.msgs,0);
+  return {n,mediaTok:n?tot/n:0,mediaMsgs:n?msgs/n:0,tokPorResp:msgs?tot/msgs:0}}
+const tpr=o=>o&&o.msgs?tk(o)/o.msgs:0;
+/* variação em relação a uma base (r = valor/base - 1) */
+function delta(r){
+  if(!isFinite(r))return '<span class="muted">—</span>';
+  const p=Math.round(r*100),s=(p>0?'+':'')+p+'%';
+  if(Math.abs(r)<.1)return badge('b-n','','≈ '+s,'Dentro de 10% da referência.');
+  return r>0?badge('b-warn','','↑ '+s):badge('b-good','','↓ '+s)}
+const pctTxt=r=>(r>=0?'+':'−')+Math.abs(Math.round(r*100))+'%';
+
 /* ---------- estado ---------- */
 const TABS=[
- ['geral','Visão geral','gauge','Visão geral','Quanto você está gastando, em quê e quando.'],
- ['desp','Desperdício','drop','Desperdício','Onde o dinheiro vai embora sem precisar, e o que fazer.'],
+ ['geral','Visão geral','gauge','Visão geral','Quantos tokens você gastou, em quê e quando.'],
+ ['dias','Dias','calendar','Comparar dias','Por que um dia gastou mais que outro: skill, conversa sem skill, subagentes, pausas.'],
+ ['skill','Skills e agentes','spark','Skills e subagentes','O trabalho feito sob skill gasta mais ou menos que o feito sem nenhuma?'],
+ ['desp','Desperdício','drop','Desperdício','Tokens gastos sem precisar, e o que fazer.'],
  ['ctx','Contexto','layers','Contexto','O que ocupa o contexto antes e durante o trabalho.'],
- ['sess','Sessões','chat','Sessões e projetos','Quais conversas e projetos custaram mais. Clique numa sessão para ver o detalhe.'],
- ['tool','Ferramentas','plug','Ferramentas e MCP','Quanto o resultado de cada ferramenta pesa no contexto depois que ela roda.'],
- ['skill','Skills e agentes','spark','Skills e subagentes','Custo do trabalho feito sob skills e dentro de subagentes.'],
- ['calib','Preços','check','Preços e dados','Os preços do painel batem com o que o Claude Code registra?'],
+ ['sess','Sessões','chat','Sessões e projetos','Quais conversas e projetos gastaram mais tokens. Clique numa sessão para ver o detalhe.'],
+ ['tool','Ferramentas','plug','Ferramentas e MCP','Quantos tokens o resultado de cada ferramenta ocupa no contexto depois que ela roda.'],
+ ['usd','US$ e dados','coin','US$ e dados','Só referência: o mesmo consumo valorado na tabela da API, a conferência de preços e os dados lidos.'],
 ];
 const RANGES=[[1,'24 h'],[7,'7 dias'],[30,'30 dias'],[90,'90 dias'],[0,'Tudo']];
 let tab=localStorage.mtab||'geral';if(!TABS.some(t=>t[0]===tab))tab='geral';
 let days=+(localStorage.mrange??30);if(!RANGES.some(r=>r[0]===days))days=30;
 let seat=+(localStorage.mseat||0);
-let limit=(()=>{try{return JSON.parse(localStorage.mlimit||'{"cost":0}')}catch(e){return {cost:0}}})();
+let limit=(()=>{try{const o=JSON.parse(localStorage.mlimitTok||'{"tok":0}');return {tok:+o.tok||0}}catch(e){return {tok:0}}})();
 const sortKey={},filt={},expanded=new Set(),TBL={};
-let CH=[],INST=[],sig='',pendingAt=0,lastAct=0,DR=null,drChart=null,loadedAt=0;
+let CH=[],INST=[],sig='',pendingAt=0,lastAct=0,DR=null,DRK='',drChart=null,loadedAt=0,cmpA=null,cmpB=null;
 
 /* ---------- moldura ---------- */
 $('#logo').innerHTML=ic('gauge');
@@ -399,13 +458,15 @@ $('#tabs').innerHTML=TABS.map(([k,l,i])=>`<button data-tab="${k}">${ic(i)}<span>
 $('#range').innerHTML=RANGES.map(([d,l])=>`<button data-d="${d}">${l}</button>`).join('');
 $('#expBtn').innerHTML=ic('download')+'<span>Exportar</span>';
 $('#expBtn').dataset.tip='Baixa um resumo <b>anonimizado</b> do período escolhido: só números, sem títulos, projetos, caminhos, ids, nomes de skill/hook/MCP; datas arredondadas para o dia.';
-$('#setBtn').innerHTML=ic('sliders');$('#setBtn').dataset.tip='Ajustes: assento e cota do bloco';
-$('#seatIn').value=seat||'';$('#limitIn').value=limit.cost||'';
+$('#setBtn').innerHTML=ic('sliders');$('#setBtn').dataset.tip='Ajustes: cota do bloco e assento';
+$('#seatIn').value=seat||'';$('#limitIn').value=limit.tok?limit.tok/1e6:'';
+const metTips={all:'Entrada + saída + cache lido + cache gravado: o total que o Claude Code registra. Cerca de 98% é <b>leitura de cache</b> (o contexto relido a cada resposta).',
+ new:'Tira a leitura de cache e fica só o trabalho novo: entrada, saída e gravação de cache. Mostra melhor o que você produziu e o que mudou de uma conversa nova ou de uma pausa longa.'};
 function chrome(){
   $$('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   const P=TABS.find(t=>t[0]===tab);$('#pgTitle').textContent=P[3];$('#pgSub').textContent=P[4];
   $$('#range button').forEach(b=>b.classList.toggle('on',+b.dataset.d===days));
-  $$('#cur button').forEach(b=>{b.classList.toggle('on',b.dataset.c===(isBRL()?'BRL':'USD'));if(b.dataset.c==='BRL'){b.disabled=!FX;b.dataset.tip=FX?'Mostrar valores em reais (cotação PTAX)':'Cotação do dólar indisponível'}});
+  $$('#met button').forEach(b=>{b.classList.toggle('on',b.dataset.m===metric);b.dataset.tip=metTips[b.dataset.m]});
   const dark=document.documentElement.dataset.theme==='dark';
   $('#themeBtn').innerHTML=ic(dark?'sun':'moon');$('#themeBtn').dataset.tip=dark?'Tema claro':'Tema escuro';
   $('#expBtn').href='/api/export?dias='+days;
@@ -414,7 +475,6 @@ function statusUI(err){
   const st=$('#status');
   if(err){st.innerHTML=`<i class="dot err"></i>erro: ${esc(err)}`;return}
   if(D)st.innerHTML=`<i class="dot"></i><span${tipA(fmtInt(D.messages)+' respostas lidas · '+fmtInt(D.files)+' arquivos')}>ao vivo · ${new Date(loadedAt).toLocaleTimeString('pt-BR')}</span>`;
-  $('#fx').innerHTML=FX?`<span class="fxchip"${tipA(esc(FX.source)+' · '+new Date(FX.at).toLocaleDateString('pt-BR')+(FX.stale?'<br><b>Sem conexão:</b> última cotação gravada.':''))}>${ic('coin')}US$ 1 = R$ ${NF2.format(FX.rate)}${FX.stale?' <span class="badge b-warn">defasado</span>':''}</span>`:'<span class="fxchip">sem cotação: só US$</span>';
 }
 
 /* ---------- dados ---------- */
@@ -427,7 +487,7 @@ async function load(first){
       $('#status').innerHTML=`<i class="dot load"></i>lendo ${fmtInt(j.done)} de ${fmtInt(j.total)}`;
       if(!D)$('#main').innerHTML=`<div class="card loading"><h2>Lendo o histórico</h2><p class="muted">${fmtInt(j.done)} de ${fmtInt(j.total)} arquivos</p><div class="meter"><i style="width:${j.total?j.done/j.total*100:2}%"></i></div><p class="muted small">Na primeira vez leva cerca de 1 minuto. Depois usa o cache.</p></div>`;
       setTimeout(()=>load(first),1500);return}
-    const s=[j.messages,j.totals.msgs,(j.totals.cost||0).toFixed(4),j.activeBlock&&j.activeBlock.cost.toFixed(4),(j.sessoesParadas||[]).length,j.rateLimits&&j.rateLimits.at,j.fx&&j.fx.rate,Math.floor(Date.now()/6e4)].join('|');
+    const s=[j.messages,j.totals.msgs,j.totals.tok,j.activeBlock&&j.activeBlock.tok,(j.sessoesParadas||[]).length,j.rateLimits&&j.rateLimits.at,j.fx&&j.fx.rate,Math.floor(Date.now()/6e4)].join('|');
     D=j;FX=D.fx||null;loadedAt=Date.now();statusUI();
     $('#main').classList.remove('busy');
     if(first||!sig){sig=s;render(true)}else if(s!==sig){sig=s;pendingAt=pendingAt||Date.now()}
@@ -442,20 +502,21 @@ setInterval(()=>{
 },1000);
 
 /* ---------- desenho ---------- */
-const PAGE={geral,desp,ctx,sess,tool,skill,calib};
+const PAGE={geral,dias,skill,desp,ctx,sess,tool,usd};
 function render(anim){
   pendingAt=0;chrome();if(!D)return;
   const sc={};$$('main .tw').forEach(e=>{if(e.scrollLeft)sc[e.id]=e.scrollLeft});
   disposeCharts();CH=[];
-  let html=banners();
+  let html='';
   if(!window.echarts)html+=`<div class="banner bad">${ic('alert')}<div class="bd"><b>Biblioteca de gráficos não carregou</b> (vendor/echarts.min.js). Os números aparecem; os gráficos não.</div></div>`;
   html+=(PAGE[tab]||geral)();
   $('#main').innerHTML=html;
   mountCharts(anim);
   for(const [id,x] of Object.entries(sc)){const e=document.getElementById(id);if(e)e.scrollLeft=x}
+  if(tab==='dias')loadCompare();
 }
 const RO=new ResizeObserver(es=>es.forEach(e=>{const c=window.echarts&&echarts.getInstanceByDom(e.target);c&&c.resize()}));
-function chart(id,cls,fn){CH.push([id,fn]);return `<div class="chart ${cls}" id="${id}"></div>`}
+function chart(id,cls,fn,click){CH.push([id,fn,click]);return `<div class="chart ${cls}" id="${id}"></div>`}
 function baseTip(){return {backgroundColor:cv('--tipbg'),borderWidth:0,padding:[9,12],textStyle:{color:cv('--tipfg'),fontSize:13,fontFamily:FONT},extraCssText:'border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.3);line-height:1.5',confine:true}}
 function initChart(el,o,anim){
   const c=echarts.init(el,null,{renderer:'canvas'});
@@ -465,8 +526,8 @@ function initChart(el,o,anim){
   c.setOption(o);RO.observe(el);return c}
 function mountCharts(anim){
   if(!window.echarts)return;
-  for(const [id,fn] of CH){const el=document.getElementById(id);if(!el)continue;
-    try{INST.push(initChart(el,fn(),anim))}catch(e){console.error(e);el.innerHTML='<div class="empty">Não foi possível desenhar este gráfico.</div>'}}
+  for(const [id,fn,click] of CH){const el=document.getElementById(id);if(!el)continue;
+    try{const c=initChart(el,fn(),anim);if(click){c.on('click',click);el.style.cursor='pointer'}INST.push(c)}catch(e){console.error(e);el.innerHTML='<div class="empty">Não foi possível desenhar este gráfico.</div>'}}
 }
 function disposeCharts(){INST.forEach(c=>{try{RO.unobserve(c.getDom());c.dispose()}catch(e){}});INST=[]}
 const axC=(data,extra={})=>Object.assign({type:'category',data,axisTick:{show:false},axisLine:{lineStyle:{color:cv('--axis')}},axisLabel:{color:cv('--t2'),fontSize:12,hideOverlap:true}},extra);
@@ -483,7 +544,7 @@ function sparkOpt(vals,color){color=color||cv('--s1');
 function ring(frac,color,size,stroke,center){
   const r=(size-stroke)/2,c=2*Math.PI*r,f=Math.max(0,Math.min(1,frac||0)),h=size/2;
   return `<div class="ring" style="width:${size}px;height:${size}px"><svg viewBox="0 0 ${size} ${size}"><circle cx="${h}" cy="${h}" r="${r}" fill="none" stroke="var(--acc-soft)" stroke-width="${stroke}"/>${f>0?`<circle cx="${h}" cy="${h}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${(f*c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${h} ${h})"/>`:''}</svg><div class="rc">${center}</div></div>`}
-function rankBars(rows,{v,name,fmt=fmtC,tip=null,max=10,color='var(--s1)',keepOrder=false,empty='Nada no período.'}){
+function rankBars(rows,{v,name,fmt=fmtN,tip=null,max=10,color='var(--s1)',keepOrder=false,empty='Nada no período.'}){
   rows=rows.filter(r=>(+r[v]||0)>0);if(!keepOrder)rows=[...rows].sort((a,b)=>b[v]-a[v]);rows=rows.slice(0,max);
   if(!rows.length)return `<div class="empty">${empty}</div>`;
   const m=Math.max(...rows.map(r=>+r[v]||0));
@@ -491,6 +552,8 @@ function rankBars(rows,{v,name,fmt=fmtC,tip=null,max=10,color='var(--s1)',keepOr
 const badge=(cls,icon,txt,tip)=>`<span class="badge ${cls}"${tip?tipA(tip):''}>${icon?ic(icon):''}${txt}</span>`;
 const sessCell=(v,r)=>`<span class="tt">${esc(r.title)}</span>${r.project?`<span class="ts">${esc(r.project)}</span>`:''}`;
 const rwBadge=v=>v?badge('b-warn','redo','regravação','A resposta gravou o contexto inteiro no cache de novo (pausa longa, compactação ou troca de modelo).'):badge('b-n','','leitura','Contexto grande relido do cache.');
+const origBadge=r=>r.sk?badge('b-acc','spark',esc(shortSk(r.sk)),'Sob a skill '+esc(r.sk)):r.sub?badge('b-n','bot','subagente'):badge('b-n','','sem skill','Conversa principal, sem nenhuma skill ativa.');
+const skillsCell=(v,r)=>r.nSkills?`<span class="ts" style="max-width:240px"${tipA(r.skills.join(', ')+(r.nSkills>r.skills.length?' …':''))}>${esc(r.skills.map(shortSk).join(', '))}${r.nSkills>r.skills.length?' …':''}</span>`:'<span class="muted">sem skill</span>';
 
 /* tabela: ordenar, filtrar e expandir sem redesenhar a página */
 function table(id,cols,rows,o={}){TBL[id]={cols,rows,o};return tableHTML(id)}
@@ -512,76 +575,101 @@ function tableHTML(id){
 function refreshTable(id){const el=document.getElementById('tw-'+id);if(el&&TBL[id])el.outerHTML=tableHTML(id)}
 const searchBox=id=>`<label class="search">${ic('search')}<input data-filter="${id}" value="${esc(filt[id]||'')}" placeholder="Filtrar…" aria-label="Filtrar"></label>`;
 
-/* ---------- avisos ---------- */
-function banners(){
-  let h='';const m=D.semPreco||[];
-  if(m.length)h+=`<div class="banner bad">${ic('alert')}<div class="bd"><b>Custo incompleto: ${m.length===1?'um modelo está':m.length+' modelos estão'} sem preço.</b> O custo ${m.length===1?'dele':'deles'} fica fora dos totais (nenhum preço é emprestado de outro modelo). Adicione em <code>pricing.json</code>.
-    ${table('semp',[{k:'model',h:'Modelo',tx:1},{k:'msgs',h:'Respostas',f:fmtInt},{k:'tok',h:'Tokens',f:fmtN},{k:'registradoUSD',h:'Registrado pelo Claude Code',f:fmtC}],m)}</div></div>`;
-  const E=D.env&&D.env.interfaces||[],disp=dispensados(),v=E.filter(e=>e.antiga&&!disp.includes(chaveVer(e)));
-  if(v.length)h+=`<div class="banner warn">${ic('alert')}<div class="bd"><div class="vh"><b>${v.length===1?'Claude Code do '+esc(v[0].interface)+' desatualizado':'Claude Code desatualizado em '+v.length+' lugares'}</b>${versoes()}</div>
-    <div class="vs">${v.map(e=>`${esc(e.interface)}: último uso em ${fmtD(e.ultimoUso)} com a ${esc(e.versao)} (mínima ${esc(D.env.minima)}). Para atualizar, ${ONDE[e.interface]||'atualize essa instalação'}.`).join('<br>')}
-    O aviso some quando você usar ${v.length===1?'essa interface':'essas interfaces'} numa versão nova, ou depois de 14 dias sem usar. ${info(`Cada lugar onde o Claude Code roda (terminal, extensão do VS Code, app Desktop) tem a própria versão. Abaixo da ${esc(D.env.minima)} a compactação automática do Opus 5.5 não acontece em ~367 mil tokens e a sessão cresce até 1 milhão, o que encarece todas as respostas.`)}</div></div>
-    <button class="btn sm" data-dismiss="${esc(v.map(chaveVer).join('|'))}"${tipA('Esconde este aviso para esta versão. Se aparecer outra versão antiga, ele volta. As versões continuam em Preços › Sobre os dados.')}>Dispensar</button></div>`;
-  return h}
-const ONDE={'Terminal':'rode <code>claude update</code> no terminal','VS Code':'atualize a extensão Claude Code no VS Code','Desktop':'atualize o app Claude Desktop: ele usa a própria cópia do Claude Code, e o <code>claude update</code> do terminal não mexe nela'};
-const chaveVer=e=>e.interface+'@'+e.versao;
-function dispensados(){try{const a=JSON.parse(localStorage.mvdisp||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
-function versoes(){return (D.env&&D.env.interfaces||[]).map(e=>badge(e.antiga?'b-warn':'b-good',e.antiga?'alert':'ok',esc(e.interface)+' '+esc(e.versao),`Versão vista no último uso (${fmtD(e.ultimoUso)})`+(e.antiga?' · abaixo da mínima '+esc(D.env.minima):''))).join('')}
 
 /* ---------- séries por dia (ou por hora em 24 h) ---------- */
 function timeSeries(){
   const frm=D.range[0],byHour=days===1,map=new Map();
   for(const [h,v] of Object.entries(D.hourly)){const ms=h*36e5;if(frm&&ms<frm)continue;
     const d=new Date(ms),k=byHour?ms:new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
-    const e=map.get(k)||{k,cost:0,tok:0,n:0};e.cost+=v[0];e.tok+=v[1];e.n+=v[2];map.set(k,e)}
+    const e=map.get(k)||{k,cost:0,tok:0,tokn:0,n:0};e.cost+=v[0];e.tok+=v[1];e.n+=v[2];e.tokn+=v[3]||0;map.set(k,e)}
   if(!map.size)return [];
+  const E=k=>({k,cost:0,tok:0,tokn:0,n:0});
   const ks=[...map.keys()].sort((a,b)=>a-b),out=[];
-  if(byHour){const end=Math.floor(Date.now()/36e5)*36e5;for(let t=Math.max(ks[0],Math.floor(frm/36e5)*36e5);t<=end;t+=36e5)out.push(map.get(t)||{k:t,cost:0,tok:0,n:0})}
+  if(byHour){const end=Math.floor(Date.now()/36e5)*36e5;for(let t=Math.max(ks[0],Math.floor(frm/36e5)*36e5);t<=end;t+=36e5)out.push(map.get(t)||E(t))}
   else{const d=new Date(frm?Math.max(frm,ks[0]):ks[0]);d.setHours(0,0,0,0);const end=new Date();end.setHours(0,0,0,0);
-    for(;d<=end;d.setDate(d.getDate()+1)){const t=d.getTime();out.push(map.get(t)||{k:t,cost:0,tok:0,n:0})}}
+    for(;d<=end;d.setDate(d.getDate()+1)){const t=d.getTime();out.push(map.get(t)||E(t))}}
   return out}
 const tsLabel=(k,long)=>days===1?new Date(k).toLocaleTimeString('pt-BR',{hour:'2-digit'})+'h':new Date(k).toLocaleDateString('pt-BR',long?{weekday:'short',day:'2-digit',month:'2-digit'}:{day:'2-digit',month:'2-digit'});
 
+/* gráfico de colunas empilhadas por dia: cada série é uma origem (sem skill, skills, subagentes) */
+function stackOpt(S,defs){
+  if(!S.length||!S.some(r=>r.msgs>0))return emptyOpt();
+  const tot=S.map(r=>tk(r)),avg=tot.reduce((a,b)=>a+b,0)/S.length;
+  return {grid:{left:6,right:14,top:44,bottom:4,containLabel:true},
+   legend:{top:0,left:0,icon:'roundRect',itemWidth:10,itemHeight:10,itemGap:14,textStyle:{color:cv('--t2'),fontSize:12.5}},
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{
+     const r=S[ps[0].dataIndex],v=tk(r);
+     const ls=defs.map(d=>[d,d.get(r)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).map(([d,x])=>`<span style="color:${d.color}">●</span> ${esc(d.name)}: <b>${fmtN(x)}</b> <span style="opacity:.7">(${fmtP(v?x/v:0)})</span>`);
+     return `<b>${dayShort(r.dia)}</b> · ${fmtN(v)} ${tokWord()}<br>${ls.join('<br>')}<br><span style="opacity:.75">${fmtInt(r.msgs)} respostas${r.msgs?' · '+fmtN(v/r.msgs)+' por resposta':''}</span>${r.msgs?'<br><span style="opacity:.6">clique para ver o dia</span>':''}`}},
+   xAxis:axC(S.map(r=>dayLab(r.dia))),yAxis:axV(fmtNax),
+   series:[...defs.map(d=>({name:d.name,type:'bar',stack:'t',barMaxWidth:28,barCategoryGap:'26%',itemStyle:{color:d.color},emphasis:{focus:'series'},data:S.map(r=>d.get(r))})),
+     {type:'line',data:tot,symbol:'none',lineStyle:{width:0},silent:true,tooltip:{show:false},
+      markLine:avg>0?{silent:true,symbol:'none',lineStyle:{color:cv('--t3'),type:'dashed',width:1},label:{show:false},data:[{yAxis:avg}]}:undefined}]}}
+const defsOrigem=()=>[
+  {name:'Sem skill',color:cv('--t3'),get:r=>tkA(r.cat.main)},
+  {name:'Sob skill',color:cv('--s3'),get:r=>tkA(r.cat.skill)},
+  {name:'Subagentes',color:cv('--s7'),get:r=>tkA(r.cat.sub)}];
+function topSkills(n){const m=new Map();for(const r of D.dias)for(const [k,a] of Object.entries(r.sk))m.set(k,(m.get(k)||0)+tkA(a));
+  return [...m].filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,n).map(x=>x[0])}
+function defsSkills(){
+  const top=topSkills(5),cols=['--s1','--s2','--s4','--s5','--s8'].map(cv);
+  return [{name:'Sem skill',color:cv('--t3'),get:r=>tkA(r.cat.main)},
+    {name:'Subagentes',color:cv('--s7'),get:r=>tkA(r.cat.sub)},
+    {name:'Outras skills',color:cv('--s6'),get:r=>Math.max(0,tkA(r.cat.skill)-top.reduce((a,k)=>a+tkA(r.sk[k]),0))},
+    ...top.map((k,i)=>({name:k,color:cols[i],get:r=>tkA(r.sk[k])}))]}
+function emptyOpt(){return {title:{text:'Sem dados no período',left:'center',top:'middle',textStyle:{color:cv('--t2'),fontSize:14,fontWeight:500}}}}
+function hourOpt(S){
+  if(!S.length)return emptyOpt();
+  const avg=S.reduce((a,e)=>a+tk(e),0)/S.length;
+  return {grid:{left:6,right:14,top:30,bottom:4,containLabel:true},
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const e=S[ps[0].dataIndex];return `<b>${tsLabel(e.k,1)}</b><br>${fmtN(tk(e))} ${tokWord()}<br><span style="opacity:.75">${fmtInt(e.n)} respostas</span>`}},
+   xAxis:axC(S.map(e=>tsLabel(e.k))),yAxis:axV(fmtNax),
+   series:[{type:'bar',barMaxWidth:24,barCategoryGap:'28%',itemStyle:{color:cv('--s1'),borderRadius:[4,4,0,0]},data:S.map(tk),
+     markLine:avg>0?{silent:true,symbol:'none',lineStyle:{color:cv('--t3'),type:'dashed',width:1},label:{show:false},data:[{yAxis:avg}]}:undefined}]}}
+
 /* =============================== VISÃO GERAL =============================== */
 function geral(){
-  const t=D.totals,S=timeSeries(),tok=(t.i||0)+(t.o||0)+(t.cr||0)+(t.w5||0)+(t.w1||0);
+  const t=D.totals,S=timeSeries(),c=D.categorias,T=tk(t)||1;
   let h=limitesPlano();
-  h+=`<div class="tiles">
-   ${tile({icon:'coin',label:'Custo no período',value:fmtC(t.cost||0),sub:fmtOther(t.cost||0)||'equivalente na tabela da API',tip:'Valor <b>equivalente na tabela de preços da API</b> (tokens × preço). Não é o que o plano cobra nem como o plano conta o limite. Serve para comparar períodos e achar desperdício.',spark:{id:'sp-c',vals:S.map(e=>e.cost)}})}
-   ${tile({icon:'stack',label:'Tokens',value:fmtN(tok),sub:`${fmtN(t.o||0)} saída · ${fmtN(t.th||0)} raciocínio`,tip:'Entrada + saída + cache lido + cache gravado.',spark:{id:'sp-t',vals:S.map(e=>e.tok)}})}
-   ${tile({icon:'bolt',label:'Lido do cache',value:fmtP(D.cacheHit),sub:'do prompt veio do cache',tip:'Parte do prompt lida do cache, que custa uma fração da entrada nova. Quanto mais alto, melhor.',meter:{v:D.cacheHit,cls:'good'},cls:'good'})}
-   ${tile({icon:'chat',label:'Respostas',value:fmtInt(t.msgs||0),sub:`em ${fmtInt(D.sessionCount)} sessões`,spark:{id:'sp-n',vals:S.map(e=>e.n)}})}
-   ${seat?seatTile(t.cost||0):''}
+  h+=`<div class="tiles t5">
+   ${tile({icon:'stack',label:isNew()?'Tokens novos':'Tokens no período',value:fmtN(tk(t)),sub:isNew()?`fora ${fmtN(t.cr)} lidos do cache`:`${fmtN(t.tokn)} novos · ${fmtN(t.cr)} lidos do cache`,tip:isNew()?metTips.new:metTips.all,spark:{id:'sp-t',vals:S.map(tk)}})}
+   ${tile({icon:'chat',label:'Tokens por resposta',value:fmtN(tk(t)/(t.msgs||1)),sub:`${fmtInt(t.msgs||0)} respostas em ${fmtInt(D.sessionCount)} sessões`,tip:'Média de tokens de cada resposta do Claude. Separa “gastei mais porque conversei mais” de “gastei mais porque cada resposta ficou mais pesada”.',spark:{id:'sp-n',vals:S.map(e=>e.n?tk(e)/e.n:0)}})}
+   ${tile({icon:'spark',label:'Sob skill',value:fmtP(tk(c.skill)/T),sub:`${fmtN(tk(c.main))} sem skill · ${fmtN(tk(c.sub))} em subagentes`,tip:'Parte dos tokens gasta em respostas marcadas pelo Claude Code como feitas sob uma skill. O resto é conversa sem skill ou subagente. Detalhe na aba “Skills e agentes”.',meter:{v:tk(c.skill)/T,cls:''}})}
+   ${tile({icon:'bolt',label:'Saída gerada',value:fmtN(t.o||0),sub:`${fmtN(t.th||0)} de raciocínio · ${fmtP((t.o||0)/(t.tokn||1))} dos tokens novos`,tip:'Tokens que o modelo gerou. É a parte mais cara por token e a que mais depende do que você pede.'})}
+   ${tile({icon:'layers',label:'Lido do cache',value:fmtP(D.cacheHit),sub:'do prompt veio do cache',tip:'Parte do prompt lida do cache em vez de enviada de novo. Quanto mais alto, menos trabalho novo por resposta.',meter:{v:D.cacheHit,cls:'good'},cls:'good'})}
   </div>`;
-  h+=`<div class="g"><div class="c5">${blocoCard()}</div><div class="c7">${card(days===1?'Custo por hora':'Custo por dia',chart('ch-daily','h-l',()=>dailyOpt(S)),{tip:'No seu fuso. Passe o mouse nas colunas para ver tokens e respostas. A linha tracejada é a média do período.',meta:S.length?'média '+fmtC(S.reduce((a,e)=>a+e.cost,0)/S.length)+(days===1?'/h':'/dia'):''})}</div></div>`;
-  const K=[['out','Saída (resposta)','--s2'],['cr','Cache lido','--s1'],['w1','Cache gravado (1 h)','--s7'],['w5','Cache gravado (5 min)','--s4'],['in','Entrada nova','--s3']];
-  const ck=D.costByKind||{},tk=Object.values(ck).reduce((a,b)=>a+b,0)||1;
-  const seg=K.map(([k,n,c])=>{const v=ck[k]||0,p=v/tk;return v>0?`<div style="flex:${v};background:var(${c})" class="${c==='--s4'?'dk':''}"${tipA(`<b>${n}</b><br>${fmtC(v)} · ${fmtP(p)} do custo`)}>${p>=.07?Math.round(p*100)+'%':''}</div>`:''}).join('');
-  const leg=K.map(([k,n,c])=>`<div class="li"><i style="background:var(${c})"></i><span>${n}</span><b>${fmtC(ck[k]||0)}</b></div>`).join('');
-  h+=`<div class="g"><div class="c7">${card('Para onde vai o dinheiro',`<div class="segbar">${seg}</div><div class="legend">${leg}</div>`,{tip:'Custo por tipo de token no período. Cache lido é barato por token, mas o volume faz dele um dos maiores itens. Cache gravado é o contexto sendo regravado (pausas, compactações, sessão nova).'})}</div>
-   <div class="c5">${card('Por modelo',rankBars(D.byModel,{v:'cost',name:r=>prettyModel(r.key),tip:r=>`<b>${esc(r.key)}</b><br>${fmtC(r.cost)} · ${fmtInt(r.msgs)} respostas`,max:8}))}</div></div>`;
-  h+=`<div class="g"><div class="c6">${card('Quando você usa',chart('ch-heat','h-m',heatOpt),{tip:'Custo por dia da semana e hora, no seu fuso, dentro do período escolhido. Mais escuro = mais caro.',meta:'dia da semana × hora'})}</div>
-   <div class="c6">${card('Blocos de 5 horas recentes',chart('ch-blocks','h-m',()=>blocksOpt(limit.cost>0?limit.cost:0)),{tip:'Cada coluna é um bloco de 5 h estimado pelas mensagens desta máquina. O bloco atual está destacado.'+(limit.cost>0?' A linha tracejada é a cota que você informou.':' Informe uma cota em Ajustes para ver a linha de limite.'),meta:'últimos 24 blocos'})}</div></div>`;
-  const EF=EFFORT.map(([k,n])=>{const r=D.byEffort.find(x=>x.key===k);return r?{...r,nome:n}:null}).filter(Boolean);
-  h+=`<div class="g"><div class="c8">${card('Respostas mais caras',table('exp',[{k:'ts',h:'Quando',f:fmtD},{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'ctx',h:'Contexto',f:fmtN},{k:'rw',h:'Tipo',f:rwBadge},{k:'cost',h:'Custo',f:fmtC,bar:1}],D.expensive,{limit:7,row:r=>` class="click" data-sid="${esc(r.sid)}"`}),{tip:'Uma única resposta cada. Clique para abrir a sessão.'})}</div>
-   <div class="c4">${card('Por interface e esforço',rankBars(D.byEntry,{v:'cost',name:r=>ENTRY[r.key]||r.key,tip:r=>`${fmtC(r.cost)} · ${fmtInt(r.msgs)} respostas`,max:5,color:'var(--s3)'})+'<h3 class="sub">Nível de esforço</h3>'+rankBars(EF,{v:'cost',name:r=>r.nome,tip:r=>`${fmtC(r.cost)} · ${fmtInt(r.msgs)} respostas`,keepOrder:true,color:'var(--s7)'}))}</div></div>`;
+  const DF=diasFull();
+  h+=`<div class="g"><div class="c5">${blocoCard()}</div><div class="c7">${days===1
+    ?card('Tokens por hora',chart('ch-daily','h-l',()=>hourOpt(S)),{tip:'No seu fuso. A linha tracejada é a média do período.',meta:S.length?'média '+fmtN(S.reduce((a,e)=>a+tk(e),0)/S.length)+'/h':''})
+    :card('Tokens por dia, por origem',chart('ch-daily','h-l',()=>stackOpt(DF,defsOrigem()),r=>{const x=DF[r.dataIndex];x&&x.msgs&&openDay(x.dia)}),
+      {tip:'Cada coluna é um dia, dividida por <b>onde</b> os tokens foram gastos: conversa sem skill, respostas sob uma skill ou subagentes. A linha tracejada é a média. Clique numa coluna para ver o dia; a aba “Dias” explica o porquê.',meta:DF.length?'média '+fmtN(DF.reduce((a,r)=>a+tk(r),0)/DF.length)+'/dia':''})}</div></div>`;
+  const K=[['cr','Cache lido','--s1'],['w1','Cache gravado (1 h)','--s7'],['w5','Cache gravado (5 min)','--s4'],['o','Saída (resposta)','--s2'],['i','Entrada nova','--s3']].filter(k=>!(isNew()&&k[0]==='cr'));
+  const tkk=K.reduce((a,[k])=>a+(t[k]||0),0)||1;
+  const seg=K.map(([k,n,c])=>{const v=t[k]||0,p=v/tkk;return v>0?`<div style="flex:${v};background:var(${c})" class="${c==='--s4'?'dk':''}"${tipA(`<b>${n}</b><br>${fmtN(v)} tokens · ${fmtP(p)}`)}>${p>=.07?Math.round(p*100)+'%':''}</div>`:''}).join('');
+  const leg=K.map(([k,n,c])=>`<div class="li"><i style="background:var(${c})"></i><span>${n}</span><b>${fmtN(t[k]||0)}</b></div>`).join('');
+  h+=`<div class="g"><div class="c7">${card('Para onde vão os tokens',`<div class="segbar">${seg}</div><div class="legend">${leg}</div>`,{tip:'Tokens por tipo no período. Cache lido é o contexto relido a cada resposta (por isso domina o total). Cache gravado é o contexto sendo regravado: pausas, compactações, sessão nova. Saída é o que o modelo escreveu.'})}</div>
+   <div class="c5">${card('Por modelo',rankBars(D.byModel.map(r=>({...r,v:tk(r)})),{v:'v',name:r=>prettyModel(r.key),tip:r=>`<b>${esc(r.key)}</b><br>${fmtN(tk(r))} ${tokWord()} · ${fmtInt(r.msgs)} respostas`,max:8}))}</div></div>`;
+  h+=`<div class="g"><div class="c6">${card('Quando você usa',chart('ch-heat','h-m',heatOpt),{tip:'Tokens por dia da semana e hora, no seu fuso, dentro do período escolhido. Mais escuro = mais tokens.',meta:'dia da semana × hora'})}</div>
+   <div class="c6">${card('Blocos de 5 horas recentes',chart('ch-blocks','h-m',()=>blocksOpt(limit.tok>0?limit.tok:0)),{tip:'Cada coluna é um bloco de 5 h estimado pelas mensagens desta máquina. O bloco atual está destacado.'+(limit.tok>0?' A linha tracejada é a cota que você informou.':' Informe uma cota em Ajustes para ver a linha de limite.'),meta:'últimos 24 blocos'})}</div></div>`;
+  const EF=EFFORT.map(([k,n])=>{const r=D.byEffort.find(x=>x.key===k);return r?{...r,nome:n,v:tk(r)}:null}).filter(Boolean);
+  const EX=D.expensive.map(r=>({...r,v:tk(r)})).sort((a,b)=>b.v-a.v).slice(0,15);
+  h+=`<div class="g"><div class="c8">${card('Maiores respostas',table('exp',[{k:'ts',h:'Quando',f:fmtD},{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'sk',h:'Origem',l:1,f:(v,r)=>origBadge(r)},{k:'ctx',h:'Contexto',f:fmtN},{k:'rw',h:'Tipo',f:rwBadge},{k:'v',h:'Tokens',f:fmtN,bar:1}],EX,{limit:7,row:r=>` class="click" data-sid="${esc(r.sid)}"`}),{tip:'Uma única resposta cada, ordenadas pelos tokens dela. Em “todos os tokens” quase sempre ganham as de contexto gigante; em “sem cache lido”, as que regravaram o cache ou escreveram muito. Clique para abrir a sessão.'})}</div>
+   <div class="c4">${card('Por interface e esforço',rankBars(D.byEntry.map(r=>({...r,v:tk(r)})),{v:'v',name:r=>ENTRY[r.key]||r.key,tip:r=>`${fmtN(tk(r))} ${tokWord()} · ${fmtInt(r.msgs)} respostas`,max:5,color:'var(--s3)'})+'<h3 class="sub">Nível de esforço</h3>'+rankBars(EF,{v:'v',name:r=>r.nome,tip:r=>`${fmtN(tk(r))} ${tokWord()} · ${fmtInt(r.msgs)} respostas`,keepOrder:true,color:'var(--s7)'}))}</div></div>`;
   return h}
-function seatTile(eq){
-  const n=Math.max(1,days||Math.ceil((D.range[1]-D.range[0])/864e5)),real=seat*n/30,x=real?eq/real:0;
-  return tile({icon:'coin',label:'Consumo × assento',value:NF1.format(x)+'×',sub:`${fmtC(eq)} ÷ ${fmtC(real)} de assento`,tip:`Assento informado: US$ ${NF0.format(seat)}/mês, proporcional a ${n} dias. O consumo equivalente é o uso valorado na tabela da API: não é o que o plano cobra.`,cls:x>1?'warn':''})}
+const bt=b=>isNew()?b.tokIO:b.tok;
 function blocoCard(){
-  const ab=D.activeBlock,pk=D.peakBlock,lim=limit.cost>0?limit.cost:0;
+  const ab=D.activeBlock,pkb=D.peakBlock,lim=limit.tok>0?limit.tok:0;
   const plan=D.rateLimits?'':`<div class="note-line">${ic('info')}<span>Limite oficial do plano: não configurado</span>${info('O percentual real dos limites de 5 horas e semanal vem do próprio Claude Code (campo <code>rate_limits</code> da status line, para Pro/Max/Ultra). Configure o <code>statusline-captura</code> como <code>statusLine</code> (veja o README). Sem isso, o painel <b>não sabe</b> quanto resta do limite. Para Team/Enterprise, vale o <code>/usage</code>.')}</div>`;
-  const T='Bloco de 5 horas agora',TIP='Janela de 5 horas estimada pelas mensagens desta máquina. O valor é o equivalente na tabela da API, não o que o plano conta para o limite.';
-  if(!ab)return card(T,`<div class="blk-body">${ring(0,'var(--acc)',150,14,`<b>—</b><span>sem bloco</span>`)}<div class="blk-stats"><div><span class="k">Nenhum bloco ativo</span><span class="s">O próximo começa na sua próxima mensagem.</span></div>${pk?`<div><span class="k">Maior bloco já visto</span><b style="font-size:22px">${fmtC(pk.cost)}</b><span class="s">${fmtD(pk.first)}</span></div>`:''}</div></div>${plan}`,{tip:TIP,cls:'blk'});
-  const el=Math.max(0,300-ab.remainingMin),rate=ab.recentCostPerMin*60;
-  const pj=lim?ab.projCost/lim:0;
+  const T='Bloco de 5 horas agora',TIP='Janela de 5 horas estimada pelas mensagens desta máquina, contada em '+tokWord()+' (muda no seletor do topo). O limite real do plano não é só isso: veja o quadro “Limites do plano”, se configurado.';
+  if(!ab)return card(T,`<div class="blk-body">${ring(0,'var(--acc)',150,14,`<b>—</b><span>sem bloco</span>`)}<div class="blk-stats"><div><span class="k">Nenhum bloco ativo</span><span class="s">O próximo começa na sua próxima mensagem.</span></div>${pkb?`<div><span class="k">Maior bloco já visto</span><b style="font-size:22px">${fmtN(bt(pkb))}</b><span class="s">${fmtD(pkb.first)}</span></div>`:''}</div></div>${plan}`,{tip:TIP,cls:'blk'});
+  const el=Math.max(0,300-ab.remainingMin),rate=(isNew()?ab.recentTokIOPerMin:ab.recentTokPerMin)*60,proj=isNew()?ab.projTokIO:ab.projTok,now=bt(ab);
+  const pj=lim?proj/lim:0;
   let mt='';
-  if(lim){const p=ab.cost/lim;mt=`<div class="mt"><div class="mt-h"><span>Da sua cota de ${fmtC(lim)}</span><b>${fmtP(p)}</b></div><div class="meter ${sev(p)}"><i style="width:${Math.min(p,1)*100}%"></i></div><div class="mt-s">Projeção ao fim: ${fmtP(pj)} da cota</div></div>`}
-  else if(pk&&pk.cost>0){const p=ab.cost/pk.cost;mt=`<div class="mt"><div class="mt-h"><span>Comparado ao seu maior bloco</span><b>${fmtP(p)}</b></div><div class="meter"><i style="width:${Math.min(p,1)*100}%"></i></div><div class="mt-s">Maior bloco: ${fmtC(pk.cost)} em ${fmtD(pk.first)} · só referência, não é limite</div></div>`}
+  if(lim){const p=now/lim;mt=`<div class="mt"><div class="mt-h"><span>Da sua cota de ${fmtN(lim)}</span><b>${fmtP(p)}</b></div><div class="meter ${sev(p)}"><i style="width:${Math.min(p,1)*100}%"></i></div><div class="mt-s">Projeção ao fim: ${fmtP(pj)} da cota</div></div>`}
+  else if(pkb&&bt(pkb)>0){const p=now/bt(pkb);mt=`<div class="mt"><div class="mt-h"><span>Comparado ao seu maior bloco</span><b>${fmtP(p)}</b></div><div class="meter"><i style="width:${Math.min(p,1)*100}%"></i></div><div class="mt-s">Maior bloco: ${fmtN(bt(pkb))} em ${fmtD(pkb.first)} · só referência, não é limite</div></div>`}
   return card(T,`<div class="blk-body">${ring(el/300,'var(--acc)',156,14,`<b>${fmtMin(ab.remainingMin)}</b><span>para virar</span>`)}
-    <div class="blk-stats"><div><span class="k">Gasto no bloco</span><b class="hero">${fmtC(ab.cost)}</b><span class="s">${fmtN(ab.tok)} tokens · ${fmtInt(ab.msgs)} respostas</span></div>
-    <div class="pair"><div${tipA('Custo da última hora de uso. '+fmtN(ab.recentTokPerMin*60)+' tokens/h.')}><span class="k">Ritmo agora</span><b>${fmtC(rate)}/h</b></div><div${tipA('Se o ritmo da última hora continuar até o bloco virar.')}><span class="k">Projeção ao fim</span><b class="${lim&&pj>1?'bad':''}">${fmtC(ab.projCost)}</b></div></div></div></div>${mt}${plan}`,{tip:TIP,meta:'vira às '+fmtHM(ab.end),cls:'blk'})}
+    <div class="blk-stats"><div><span class="k">Gasto no bloco</span><b class="hero">${fmtN(now)}</b><span class="s">${tokWord()} · ${fmtInt(ab.msgs)} respostas</span></div>
+    <div class="pair"><div${tipA('Tokens da última hora de uso.')}><span class="k">Ritmo agora</span><b>${fmtN(rate)}/h</b></div><div${tipA('Se o ritmo da última hora continuar até o bloco virar.')}><span class="k">Projeção ao fim</span><b class="${lim&&pj>1?'bad':''}">${fmtN(proj)}</b></div></div></div></div>${mt}${plan}`,{tip:TIP,meta:'vira às '+fmtHM(ab.end),cls:'blk'})}
 function limitesPlano(){
   const R=D.rateLimits;if(!R)return '';
   const wd=s=>new Date(s*1000).toLocaleString('pt-BR',{weekday:'short',hour:'2-digit',minute:'2-digit'});
@@ -590,99 +678,269 @@ function limitesPlano(){
   const sp=R.spend_limit;
   const gasto=sp?`<div class="lim">${ring(sp.used_percentage/100,sevVar(sp.used_percentage/100),118,12,`<b>${Math.round(sp.used_percentage)}%</b><span>usado</span>`)}<div><b>Limite de gasto</b>${sp.limit_usd!=null?`<span class="s">US$ ${NF2.format(+sp.used_usd||0)} de US$ ${esc(sp.limit_usd)} ${esc(sp.period||'')}</span>`:''}</div></div>`:'';
   const velho=R.idadeSeg>900;
-  return `<div class="g"><div class="c12">${card('Limites do plano',`<div class="lims">${jan('Limite de 5 horas',R.five_hour)}${jan('Limite semanal',R.seven_day)}${gasto}</div>`,{tip:'Dado oficial, informado pelo próprio Claude Code na status line (<code>rate_limits</code>) e gravado pelo statusline-captura. Vale para a conta toda; o consumo em dinheiro do painel é só desta máquina.',right:velho?badge('b-warn','clock','dado de '+fmtMin(R.idadeSeg/60)+' atrás','O Claude Code só envia depois de uma resposta.'):badge('b-good','clock','há '+fmtMin(R.idadeSeg/60))})}</div></div>`}
-function dailyOpt(S){
-  if(!S.length)return emptyOpt();
-  const avg=S.reduce((a,e)=>a+e.cost,0)/S.length,mi=S.reduce((m,e,i)=>e.cost>S[m].cost?i:m,0);
-  return {grid:{left:6,right:14,top:30,bottom:4,containLabel:true},
-   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const e=S[ps[0].dataIndex];return `<b>${tsLabel(e.k,1)}</b><br>${fmtC(e.cost)}<br><span style="opacity:.75">${fmtN(e.tok)} tokens · ${fmtInt(e.n)} respostas</span>`}},
-   xAxis:axC(S.map(e=>tsLabel(e.k))),yAxis:axV(fmtCax),
-   series:[{type:'bar',barMaxWidth:24,barCategoryGap:'28%',itemStyle:{color:cv('--s1'),borderRadius:[4,4,0,0]},
-     data:S.map((e,i)=>({value:e.cost,label:{show:i===mi&&e.cost>0,position:'top',color:cv('--t1'),fontSize:12,fontWeight:650,formatter:()=>fmtC(e.cost)}})),
-     markLine:avg>0?{silent:true,symbol:'none',lineStyle:{color:cv('--t3'),type:'dashed',width:1},label:{show:false},data:[{yAxis:avg}]}:undefined}]}}
-function emptyOpt(){return {title:{text:'Sem dados no período',left:'center',top:'middle',textStyle:{color:cv('--t2'),fontSize:14,fontWeight:500}}}}
+  return `<div class="g"><div class="c12">${card('Limites do plano',`<div class="lims">${jan('Limite de 5 horas',R.five_hour)}${jan('Limite semanal',R.seven_day)}${gasto}</div>`,{tip:'Dado oficial, informado pelo próprio Claude Code na status line (<code>rate_limits</code>) e gravado pelo statusline-captura. Vale para a conta toda; os tokens do painel são só desta máquina.',right:velho?badge('b-warn','clock','dado de '+fmtMin(R.idadeSeg/60)+' atrás','O Claude Code só envia depois de uma resposta.'):badge('b-good','clock','há '+fmtMin(R.idadeSeg/60))})}</div></div>`}
 function blocksOpt(lim){
   const bs=D.blocks.slice(-24),act=D.activeBlock;if(!bs.length)return emptyOpt();
-  const isAct=b=>act&&b.start===act.start,mi=bs.reduce((m,b,i)=>b.cost>bs[m].cost?i:m,0);
+  const isAct=b=>act&&b.start===act.start,mi=bs.reduce((m,b,i)=>bt(b)>bt(bs[m])?i:m,0);
   return {grid:{left:6,right:14,top:30,bottom:4,containLabel:true},
-   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const b=bs[ps[0].dataIndex];return `<b>${fmtD(b.first)} → ${fmtHM(b.last)}</b>${isAct(b)?' · <b>agora</b>':''}<br>${fmtC(b.cost)}<br><span style="opacity:.75">${fmtN(b.tok)} tokens · ${fmtInt(b.msgs)} respostas</span>`}},
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const b=bs[ps[0].dataIndex];return `<b>${fmtD(b.first)} → ${fmtHM(b.last)}</b>${isAct(b)?' · <b>agora</b>':''}<br>${fmtN(bt(b))} ${tokWord()}<br><span style="opacity:.75">${fmtInt(b.msgs)} respostas</span>`}},
    xAxis:axC(bs.map(b=>new Date(b.start).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit'}).replace(',','')+'h')),
-   yAxis:axV(fmtCax,{max:v=>Math.max(v.max,lim)*1.08}),
+   yAxis:axV(fmtNax,{max:v=>Math.max(v.max,lim)*1.08}),
    series:[{type:'bar',barMaxWidth:24,barCategoryGap:'28%',
-     data:bs.map((b,i)=>({value:b.cost,itemStyle:{color:cv('--s1'),opacity:isAct(b)?1:.45,borderRadius:[4,4,0,0]},label:{show:isAct(b)||i===mi,position:'top',color:cv('--t1'),fontSize:12,fontWeight:650,formatter:()=>isAct(b)?'agora':fmtC(b.cost)}})),
-     markLine:lim?{silent:true,symbol:'none',lineStyle:{color:cv('--bad'),type:'dashed',width:1.5},label:{position:'insideEndTop',color:cv('--t2'),formatter:'cota '+fmtC(lim)},data:[{yAxis:lim}]}:undefined}]}}
+     data:bs.map((b,i)=>({value:bt(b),itemStyle:{color:cv('--s1'),opacity:isAct(b)?1:.45,borderRadius:[4,4,0,0]},label:{show:isAct(b)||i===mi,position:'top',color:cv('--t1'),fontSize:12,fontWeight:650,formatter:()=>isAct(b)?'agora':fmtN(bt(b))}})),
+     markLine:lim?{silent:true,symbol:'none',lineStyle:{color:cv('--bad'),type:'dashed',width:1.5},label:{position:'insideEndTop',color:cv('--t2'),formatter:'cota '+fmtN(lim)},data:[{yAxis:lim}]}:undefined}]}}
 function heatOpt(){
-  const frm=D.range[0],g=Array.from({length:7},()=>Array(24).fill(0));
-  for(const [h,v] of Object.entries(D.hourly)){const ms=h*36e5;if(frm&&ms<frm)continue;const d=new Date(ms);g[d.getDay()][d.getHours()]+=v[0]}
+  const frm=D.range[0],g=Array.from({length:7},()=>Array(24).fill(0)),ix=isNew()?3:1;
+  for(const [h,v] of Object.entries(D.hourly)){const ms=h*36e5;if(frm&&ms<frm)continue;const d=new Date(ms);g[d.getDay()][d.getHours()]+=v[ix]||0}
   const order=[1,2,3,4,5,6,0],nm=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'],full=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
   const data=[];let mx=0;order.forEach((d,r)=>{for(let x=0;x<24;x++){data.push([x,r,g[d][x]]);mx=Math.max(mx,g[d][x])}});
   if(!mx)return emptyOpt();
   return {grid:{left:6,right:10,top:4,bottom:40,containLabel:true},
-   tooltip:{formatter:p=>`<b>${full[order[p.value[1]]]}, ${p.value[0]}h</b><br>${fmtC(p.value[2])}`},
+   tooltip:{formatter:p=>`<b>${full[order[p.value[1]]]}, ${p.value[0]}h</b><br>${fmtN(p.value[2])} ${tokWord()}`},
    xAxis:axC([...Array(24).keys()].map(x=>x+'h'),{axisLine:{show:false},axisLabel:{color:cv('--t2'),fontSize:12,interval:2},splitArea:{show:false}}),
    yAxis:axC(nm,{inverse:true,axisLine:{show:false},axisLabel:{color:cv('--t2'),fontSize:12.5}}),
    visualMap:{type:'continuous',min:0,max:mx,range:[mx*1e-6,mx],calculable:false,hoverLink:false,orient:'horizontal',left:'center',bottom:4,itemWidth:12,itemHeight:220,
-     text:['mais caro','menos'],textGap:10,textStyle:{color:cv('--t2'),fontSize:12},inRange:{color:[cv('--seq0'),cv('--seq1'),cv('--seq2'),cv('--seq3'),cv('--seq4')]},outOfRange:{color:[cv('--surface2')]}},
+     text:['mais tokens','menos'],textGap:10,textStyle:{color:cv('--t2'),fontSize:12},inRange:{color:[cv('--seq0'),cv('--seq1'),cv('--seq2'),cv('--seq3'),cv('--seq4')]},outOfRange:{color:[cv('--surface2')]}},
    series:[{type:'heatmap',data,itemStyle:{borderColor:cv('--surface'),borderWidth:2,borderRadius:4},emphasis:{itemStyle:{borderColor:cv('--t1'),borderWidth:2}}}]}}
+
+/* =============================== DIAS =============================== */
+function dias(){
+  const S=diasFull(),A=S.filter(r=>tk(r)>0),B=baseDia(),c=D.categorias,T=tk(D.totals)||1;
+  if(!A.length)return `<div class="card"><div class="empty">Nenhum uso no período.</div></div>`;
+  const heavy=A.reduce((m,r)=>tk(r)>tk(m)?r:m,A[0]);
+  const comSkill=A.filter(r=>tkA(r.cat.skill)>0).length;
+  const tpS=tpr(c.skill),tpM=tpr(c.main);
+  let h=`<div class="tiles">
+   ${tile({icon:'calendar',label:'Dia mais pesado',value:fmtN(tk(heavy)),sub:`${dayShort(heavy.dia)} · ${pctTxt(B.mediaTok?tk(heavy)/B.mediaTok-1:0)} sobre a média`,tip:'Clique no dia na tabela ou no gráfico para ver o que o fez pesar.'})}
+   ${tile({icon:'stack',label:'Média por dia com uso',value:fmtN(B.mediaTok),sub:`${fmtInt(B.n)} dias com uso · ${fmtN(B.tokPorResp)} por resposta`,tip:'Referência usada para dizer se um dia ficou acima ou abaixo do normal ('+tokWord()+').'})}
+   ${tile({icon:'spark',label:'Dias com skill acionada',value:`${fmtInt(comSkill)} <span class="muted" style="font-size:20px">de ${fmtInt(A.length)}</span>`,sub:`${fmtP(tk(c.skill)/T)} dos tokens do período foram sob skill`,tip:'Dia em que pelo menos uma resposta foi dada sob uma skill.'})}
+   ${tile({icon:'scale',label:'Por resposta: skill × sem skill',value:`${fmtN(tpS)} <span class="muted" style="font-size:20px">× ${fmtN(tpM)}</span>`,sub:tpM?`sob skill ${pctTxt(tpS/tpM-1)} que a conversa sem skill`:'',cls:tpM&&tpS/tpM>1.25?'warn':'',tip:'Tokens médios de uma resposta dada sob skill contra uma dada na conversa principal sem skill. É correlação: skills costumam ser usadas em trabalho mais longo.'})}
+  </div>`;
+  const rows=[...A].reverse().map(r=>{const v=tk(r),n=r.msgs,sk=Object.entries(r.sk).map(([k,a])=>[k,tkA(a)]).sort((a,b)=>b[1]-a[1]);
+    return {dia:r.dia,v,msgs:n,tpr:n?v/n:0,sess:r.sess,dv:B.mediaTok?v/B.mediaTok-1:0,dp:B.tokPorResp&&n?v/n/B.tokPorResp-1:0,
+      pSkill:v?tkA(r.cat.skill)/v:0,pSub:v?tkA(r.cat.sub)/v:0,pMain:v?tkA(r.cat.main)/v:0,top:sk[0]?sk[0][0]:'',topP:sk[0]&&v?sk[0][1]/v:0,nSk:sk.length,
+      rw:r.rw[1],gt:tkA(r.gt400),maxCtx:r.maxCtx}});
+  h+=`<div class="g"><div class="c12">${card('Tokens por dia, por skill',chart('ch-dias','h-l',()=>stackOpt(S,defsSkills()),p=>{const x=S[p.dataIndex];x&&x.msgs&&openDay(x.dia)}),
+    {tip:'Cada coluna é um dia. Cinza = conversa <b>sem skill</b>; roxo = subagentes; as cores são as 5 skills que mais gastaram no período; “Outras skills” junta o resto. A linha tracejada é a média. Clique numa coluna para ver o dia.',meta:'clique numa coluna'})}</div></div>`;
+  h+=`<div class="g"><div class="c12">${card('Dia a dia',table('dias',[
+    {k:'dia',h:'Dia',tx:1,f:v=>`<span class="tt">${dayShort(v)}</span>`},
+    {k:'v',h:isNew()?'Tokens novos':'Tokens',f:fmtN,bar:1},
+    {k:'dv',h:'vs média',f:delta,tip:'Tokens do dia contra a média dos dias com uso no período.'},
+    {k:'msgs',h:'Respostas',f:fmtInt},
+    {k:'tpr',h:'Tok/resposta',f:(v,r)=>`${fmtN(v)} <span class="muted small">${pctTxt(r.dp)}</span>`,tip:'Tokens por resposta e a variação contra a média do período. Se o dia pesou por isso (e não por volume), o contexto estava maior.'},
+    {k:'sess',h:'Sessões',f:fmtInt},
+    {k:'pSkill',h:'Sob skill',f:v=>v>0?fmtP(v):'<span class="muted">nenhuma</span>',tip:'Parte dos tokens do dia gasta sob alguma skill.'},
+    {k:'top',h:'Skill principal',l:1,f:(v,r)=>v?`<span class="tt">${esc(v)}</span><span class="ts">${fmtP(r.topP)} do dia${r.nSk>1?' · +'+(r.nSk-1)+' skills':''}</span>`:'<span class="muted">—</span>'},
+    {k:'pSub',h:'Subagentes',f:v=>v>0?fmtP(v):'<span class="muted">—</span>'},
+    {k:'rw',h:'Regravação',f:fmtN,tip:'Tokens gravados no cache de novo (pausa longa, compactação ou troca de modelo).'},
+    {k:'gt',h:'Ctx > 400 mil',f:v=>v?fmtN(v):'<span class="muted">—</span>',tip:'Tokens das respostas dadas com contexto acima de 400 mil.'}],
+    rows,{limit:14,row:r=>` class="click" data-day="${r.dia}"`}),{tip:'Clique numa linha para o diagnóstico do dia.',meta:`${fmtInt(rows.length)} dias com uso`})}</div></div>`;
+  h+=`<div class="g"><div class="c12">${compareCard(A)}</div></div>`;
+  return h}
+
+/* detalhe de um dia (gaveta) */
+const DAYC=new Map();
+async function fetchDay(dia){
+  const c=DAYC.get(dia);if(c&&Date.now()-c.t<45000)return c.d;
+  const r=await fetch('/api/dia?d='+encodeURIComponent(dia));if(!r.ok)throw new Error(await r.text());
+  const d=await r.json();if(d.loading)throw new Error('ainda lendo o histórico');
+  DAYC.set(dia,{t:Date.now(),d});return d}
+async function openDay(dia){
+  $('#drawer').classList.add('open');$('#scrim').classList.add('open');DR=null;DRK='dia';
+  $('#drawer').innerHTML=`<div class="dh"><h2>Carregando…</h2><button class="btn ico" data-close aria-label="Fechar">${ic('xmark')}</button></div>`;
+  try{const d=await fetchDay(dia);if(DRK!=='dia')return;DR=d;renderDrawer(true)}catch(e){$('#drawer').querySelector('h2').textContent='Erro: '+e.message}}
+
+/* o que explica o dia, em frases: tudo calculado dos números do servidor */
+function diagnostico(d,B){
+  const L=[],v=tk(d),n=d.msgs,t=n?v/n:0,P=x=>fmtP(v?x/v:0);
+  const cs=tkA(d.cat.skill),cm=tkA(d.cat.main),cb=tkA(d.cat.sub),ms=d.cat.skill[2],mm=d.cat.main[2];
+  if(B.mediaTok){const r=v/B.mediaTok-1;
+    L.push({t:r>.25?'warn':r<-.25?'good':'n',i:'gauge',h:`Gastou <b>${fmtN(v)}</b> ${tokWord()}: <b>${Math.abs(Math.round(r*100))}% ${r>=0?'acima':'abaixo'}</b> da média dos dias com uso (${fmtN(B.mediaTok)}).`})}
+  if(B.mediaMsgs&&B.tokPorResp&&n){
+    const rv=n/B.mediaMsgs-1,rp=t/B.tokPorResp-1,pesou=Math.abs(Math.log(1+rp))>Math.abs(Math.log(1+rv));
+    L.push({t:'n',i:'chat',h:`<b>${fmtInt(n)}</b> respostas (${pctTxt(rv)} no volume) de <b>${fmtN(t)}</b> tokens cada (${pctTxt(rp)} por resposta; média ${fmtN(B.tokPorResp)}). ${Math.abs(v/B.mediaTok-1)<.15?'':pesou?'A diferença veio mais do <b>peso de cada resposta</b> (contexto maior) do que da quantidade.':'A diferença veio mais da <b>quantidade de respostas</b> do que do peso de cada uma.'}`})}
+  if(!cs&&n>=20)L.push({t:'warn',i:'spark',h:`<b>Nenhuma skill foi acionada</b>: toda a conversa rodou sem skill${cb?` (mais ${P(cb)} em subagentes)`:''}. Se o trabalho se repete, pode valer uma skill.`});
+  else if(cs){
+    const t0=d.skills[0],tS=ms?cs/ms:0,tM=mm?cm/mm:0;
+    L.push({t:cs/v>=.4?'warn':'n',i:'spark',h:`<b>${P(cs)}</b> dos tokens vieram sob skill${t0&&t0.tok?` (<b>${esc(t0.key)}</b>: ${P(tkA([t0.tok,t0.tokn]))})`:''}. Cada resposta sob skill teve <b>${fmtN(tS)}</b> tokens${tM?`, contra <b>${fmtN(tM)}</b> na conversa sem skill (${pctTxt(tS/tM-1)})`:''}.`})}
+  const pesada=(d.skills||[]).filter(s=>s.msgs>=10).map(s=>({s,r:(tkA([s.tok,s.tokn])/s.msgs)/(B.tokPorResp||1)-1})).filter(x=>x.r>.3).sort((a,b)=>b.r-a.r)[0];
+  if(pesada)L.push({t:'warn',i:'alert',h:`A skill <b>${esc(pesada.s.key)}</b> teve respostas ${pctTxt(pesada.r)} mais pesadas que a média do período (${fmtN(tkA([pesada.s.tok,pesada.s.tokn])/pesada.s.msgs)} por resposta, em ${fmtInt(pesada.s.msgs)} respostas).`});
+  if(cb&&cb/v>=.15)L.push({t:'warn',i:'bot',h:`Subagentes gastaram <b>${P(cb)}</b> dos tokens (${fmtN(cb)} em ${fmtInt(d.cat.sub[2])} respostas). Cada execução paga o contexto inicial de novo.`});
+  if(d.rw[0]){const sh=d.rw[1]/(d.tokn||1);
+    L.push({t:sh>=.05?'warn':'n',i:'redo',h:`<b>${fmtInt(d.rw[0])}</b> regravações de cache gravaram <b>${fmtN(d.rw[1])}</b> tokens (${fmtP(sh)} dos tokens novos do dia): pausa longa, compactação ou troca de modelo.`})}
+  if(d.gt400[2])L.push({t:d.gt400[0]/(d.tok||1)>=.3?'warn':'n',i:'expand',h:`<b>${fmtInt(d.gt400[2])}</b> respostas com contexto acima de 400 mil somaram <b>${fmtN(tkA(d.gt400))}</b> tokens (${P(tkA(d.gt400))} do dia). É a hora de <code>/compact</code> ou sessão nova.`});
+  const s0=(d.sessoes||[])[0];
+  if(s0&&d.sess>1&&tk(s0)/v>=.5)L.push({t:'n',i:'chat',h:`A sessão <b>${esc(s0.title)}</b> concentrou <b>${P(tk(s0))}</b> do dia${s0.skills.length?'':' e não usou nenhuma skill'}.`});
+  if(d.comp)L.push({t:'n',i:'compress',h:`${fmtInt(d.comp)} compactaç${d.comp>1?'ões':'ão'} no dia.`});
+  return L}
+function renderDay(anim){
+  const d=DR;if(!d)return;if(drChart){try{RO.unobserve(drChart.getDom());drChart.dispose()}catch(e){}drChart=null}
+  const close=`<button class="btn ico" data-close aria-label="Fechar">${ic('xmark')}</button>`,B=baseDia(),v=tk(d),n=d.msgs,t=n?v/n:0;
+  const diag=diagnostico(d,B);
+  const origem=[['main','Conversa sem skill','var(--t3)'],['skill','Sob skill','var(--s3)'],['sub','Subagentes','var(--s7)']].map(([k,nome,cor])=>({nome,cor,v:tkA(d.cat[k]),msgs:d.cat[k][2],tpr:d.cat[k][2]?tkA(d.cat[k])/d.cat[k][2]:0,p:v?tkA(d.cat[k])/v:0}));
+  const base=origem[0].tpr;
+  const skillRows=(d.skills||[]).map(s=>({...s,v:tkA([s.tok,s.tokn]),tpr:s.msgs?tkA([s.tok,s.tokn])/s.msgs:0}));
+  const sessRows=(d.sessoes||[]).map(s=>({...s,v:tk(s),nSkills:s.skills.length}));
+  const ferr=(d.ferramentas||[]);
+  $('#drawer').innerHTML=`<div class="dh"><div style="flex:1;min-width:0"><h2>${esc(dayLong(d.dia).replace(/^./,c=>c.toUpperCase()))}</h2><div class="muted" style="margin-top:6px">${fmtInt(d.sess)} sessões · ${fmtInt(n)} respostas</div></div>${close}</div>
+   <div class="tiles">${tile({icon:'stack',label:isNew()?'Tokens novos':'Tokens',value:fmtN(v),sub:B.mediaTok?`${pctTxt(v/B.mediaTok-1)} sobre a média dos dias`:''})}${tile({icon:'chat',label:'Tokens por resposta',value:fmtN(t),sub:B.tokPorResp?`${pctTxt(t/B.tokPorResp-1)} sobre a média`:''})}${tile({icon:'layers',label:'Contexto máx.',value:fmtN(d.maxCtx)})}${tile({icon:'redo',label:'Regravação de cache',value:fmtN(d.rw[1]),sub:`${fmtInt(d.rw[0])} vezes`,cls:d.rw[1]/(d.tokn||1)>=.05?'warn':''})}</div>
+   ${card('Por que este dia',`<ul class="diag">${diag.map(x=>`<li class="${x.t}">${ic(x.i)}<span>${x.h}</span></li>`).join('')}</ul>`,{tip:'Frases geradas dos números do dia, comparados com a média dos dias com uso no período escolhido.'})}
+   <div style="height:18px"></div>
+   ${card('Onde os tokens foram',table('d-orig',[{k:'nome',h:'Origem',tx:1,f:(x,r)=>`<span class="dot-s" style="background:${r.cor}"></span>${esc(x)}`},{k:'msgs',h:'Respostas',f:fmtInt},{k:'tpr',h:'Tok/resposta',f:(x,r)=>`${fmtN(x)}${r.nome!=='Conversa sem skill'&&base&&r.msgs?' <span class="muted small">'+pctTxt(x/base-1)+'</span>':''}`,tip:'A variação é contra a conversa sem skill do mesmo dia.'},{k:'p',h:'% do dia',f:fmtP},{k:'v',h:'Tokens',f:fmtN,bar:1}],origem,{limit:5,empty:''}))}
+   <div style="height:18px"></div>
+   ${card('Tokens por hora',`<div class="chart h-s" id="dr-chart"></div>`,{tip:'No seu fuso.'})}
+   <div style="height:18px"></div>
+   ${card('Skills do dia',table('d-sk',[{k:'key',h:'Skill',tx:1},{k:'invocations',h:'Invocações',f:fmtInt},{k:'msgs',h:'Respostas',f:fmtInt},{k:'tpr',h:'Tok/resposta',f:x=>x?fmtN(x):'—'},{k:'v',h:'Tokens',f:fmtN,bar:1}],skillRows,{limit:8,empty:'Nenhuma skill acionada neste dia.'}))}
+   <div style="height:18px"></div>
+   ${card('Sessões do dia',table('d-ss',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'skills',h:'Skills',l:1,f:skillsCell},{k:'msgs',h:'Resp.',f:fmtInt},{k:'maxCtx',h:'Contexto máx.',f:fmtN},{k:'v',h:'Tokens',f:fmtN,bar:1}],sessRows,{limit:8,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}),{tip:'Clique numa sessão para ver a curva de contexto.'})}
+   <div style="height:18px"></div>
+   ${card('Ferramentas que mais devolveram texto',table('d-fe',[{k:'tool',h:'Ferramenta',tx:1,f:(x,r)=>`<span class="tt">${esc(x)}</span><span class="ts">${esc(famName(r.family))}</span>`},{k:'calls',h:'Chamadas',f:fmtInt},{k:'tok',h:'Tok do resultado (est.)',f:fmtN,bar:1}],ferr,{limit:8,empty:'Sem chamadas de ferramenta.'}),{tip:'Tamanho dos resultados (estimado em caracteres ÷ '+NF1.format(D.charsPerToken)+') que entraram no contexto neste dia.'})}`;
+  if(!window.echarts)return;
+  const H=d.horas.map(x=>x[isNew()?1:0]),mxH=Math.max(...H,0);
+  if(!mxH){$('#dr-chart').outerHTML='<div class="empty">Sem dados por hora.</div>';return}
+  drChart=initChart($('#dr-chart'),{grid:{left:6,right:12,top:20,bottom:4,containLabel:true},
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>`<b>${ps[0].dataIndex}h</b><br>${fmtN(H[ps[0].dataIndex])} ${tokWord()}`},
+   xAxis:axC([...Array(24).keys()].map(x=>x+'h'),{axisLabel:{color:cv('--t2'),fontSize:12,interval:2}}),yAxis:axV(fmtNax),
+   series:[{type:'bar',barMaxWidth:18,itemStyle:{color:cv('--s1'),borderRadius:[3,3,0,0]},data:H}]},anim);
+}
+
+/* comparar dois dias: o que explica a diferença */
+function compareCard(A){
+  if(A.length<2)return card('Comparar dois dias','<div class="empty">É preciso ter pelo menos dois dias com uso no período.</div>');
+  const ord=[...A].sort((a,b)=>tk(b)-tk(a));
+  if(!A.some(r=>r.dia===cmpA))cmpA=ord[0].dia;
+  if(!A.some(r=>r.dia===cmpB)||cmpB===cmpA){const m=ord[Math.floor(ord.length/2)].dia;cmpB=m===cmpA?ord[1].dia:m}
+  const opts=sel=>[...A].sort((a,b)=>b.dia.localeCompare(a.dia)).map(r=>`<option value="${r.dia}"${r.dia===sel?' selected':''}>${esc(dayShort(r.dia))} · ${fmtN(tk(r))}</option>`).join('');
+  return card('Comparar dois dias',`<div class="cmpbar"><label>Dia A<select id="cmpA">${opts(cmpA)}</select></label><span class="x">×</span><label>Dia B<select id="cmpB">${opts(cmpB)}</select></label></div><div id="cmpBox"><div class="empty">Carregando…</div></div>`,
+    {tip:'Por padrão: o dia mais pesado contra um dia típico (o do meio). A diferença é dividida exatamente entre conversa sem skill, cada skill e subagentes.'})}
+async function loadCompare(){
+  if(!$('#cmpBox')||!cmpA||!cmpB)return;
+  const a0=cmpA,b0=cmpB;
+  try{const [a,b]=await Promise.all([fetchDay(a0),fetchDay(b0)]);
+    if(a0!==cmpA||b0!==cmpB||!$('#cmpBox'))return;
+    $('#cmpBox').innerHTML=compareHTML(a,b)}
+  catch(e){const bx=$('#cmpBox');if(bx)bx.innerHTML=`<div class="empty">Erro: ${esc(e.message)}</div>`}}
+function compareHTML(a,b){
+  const va=tk(a),vb=tk(b),ta=a.msgs?va/a.msgs:0,tb=b.msgs?vb/b.msgs:0;
+  // diferença exata por componente: sem skill + cada skill + subagentes
+  const comp=new Map();
+  const add=(k,x,s)=>{const e=comp.get(k)||{k,a:0,b:0,skill:s};e[x]+=0;comp.set(k,e);return e};
+  add('Conversa sem skill','a',false).a=tkA(a.cat.main);add('Conversa sem skill','b',false).b=tkA(b.cat.main);
+  add('Subagentes','a',false).a=tkA(a.cat.sub);add('Subagentes','b',false).b=tkA(b.cat.sub);
+  for(const s of a.skills||[])add(s.key,'a',true).a=tkA([s.tok,s.tokn]);
+  for(const s of b.skills||[])add(s.key,'b',true).b=tkA([s.tok,s.tokn]);
+  const R=[...comp.values()].map(e=>({...e,d:e.a-e.b})).filter(e=>e.a||e.b);
+  const diff=va-vb,top=[...R].sort((x,y)=>Math.abs(y.d)-Math.abs(x.d)).filter(e=>e.d).slice(0,3);
+  const resumo=`<div class="why"><b>${esc(dayShort(a.dia))}</b> teve <b>${fmtN(Math.abs(diff))}</b> tokens ${diff>=0?'a mais':'a menos'} que <b>${esc(dayShort(b.dia))}</b> (${vb?pctTxt(va/vb-1):'—'}). ${top.length?'O que mais pesou nessa diferença: '+top.map(e=>`<b>${esc(e.k)}</b> (${e.d>=0?'+':'−'}${fmtN(Math.abs(e.d))})`).join('; ')+'. ':''}Por resposta: ${fmtN(ta)} contra ${fmtN(tb)} (${tb?pctTxt(ta/tb-1):'—'}); respostas: ${fmtInt(a.msgs)} contra ${fmtInt(b.msgs)}.</div>`;
+  const ind=[
+    {n:'Tokens',a:va,b:vb,f:fmtN},{n:'Respostas',a:a.msgs,b:b.msgs,f:fmtInt},{n:'Tokens por resposta',a:ta,b:tb,f:fmtN},{n:'Sessões',a:a.sess,b:b.sess,f:fmtInt},
+    {n:'Sem skill',a:tkA(a.cat.main),b:tkA(b.cat.main),f:fmtN},{n:'Sob skill',a:tkA(a.cat.skill),b:tkA(b.cat.skill),f:fmtN},{n:'Subagentes',a:tkA(a.cat.sub),b:tkA(b.cat.sub),f:fmtN},
+    {n:'Regravação de cache',a:a.rw[1],b:b.rw[1],f:fmtN},{n:'Respostas com contexto > 400 mil',a:tkA(a.gt400),b:tkA(b.gt400),f:fmtN},{n:'Contexto máximo',a:a.maxCtx,b:b.maxCtx,f:fmtN}];
+  const col=(k,h)=>({k,h,f:(x,r)=>r.f(x)});
+  const t1=table('cmpt',[{k:'n',h:'Indicador',tx:1},col('a',esc(dayShort(a.dia))),col('b',esc(dayShort(b.dia))),{k:'d',h:'A × B',f:(x,r)=>r.b?delta(r.a/r.b-1):'<span class="muted">—</span>'}],ind.map(r=>({...r,d:r.b?r.a/r.b-1:0})),{limit:20});
+  const t2=table('cmps',[{k:'k',h:'Origem / skill',tx:1,f:(x,r)=>`<span class="tt">${esc(x)}</span><span class="ts">${r.skill?'skill':'origem'}</span>`},{k:'a',h:esc(dayShort(a.dia)),f:fmtN},{k:'b',h:esc(dayShort(b.dia)),f:fmtN},{k:'d',h:'Diferença (A − B)',f:x=>`<span class="${x>0?'':'muted'}">${x>0?'+':x<0?'−':''}${fmtN(Math.abs(x))}</span>`,bar:0}],[...R].sort((x,y)=>Math.abs(y.d)-Math.abs(x.d)),{limit:8});
+  return resumo+`<div class="g" style="margin-bottom:0"><div class="c6">${t1}</div><div class="c6">${t2}</div></div>`}
+
+/* =============================== SKILLS =============================== */
+function skill(){
+  const S=D.skills.map(s=>({...s,v:tk(s),tpr:s.msgs?tk(s)/s.msgs:0,ctxM:s.msgs?s.ctx/s.msgs:0,txtM:s.txtN?s.txtTok/s.txtN:0})),
+    A=D.agents.map(s=>({...s,v:tk(s),tpr:s.msgs?tk(s)/s.msgs:0,tpe:s.runs?tk(s)/s.runs:0,ctxM:s.msgs?s.ctx/s.msgs:0})),
+    c=D.categorias,cm=c.main,cs=c.skill,cb=c.sub,sc=D.sessCmp,T=tk(D.totals)||1,base=tpr(cm);
+  const si=S.reduce((a,s)=>a+(s.invocations||0),0),ar=A.reduce((a,s)=>a+(s.runs||0),0);
+  const nS=sc.com.n+sc.sem.n,tpsC=sc.com.n?(isNew()?sc.com.tokn:sc.com.tok)/sc.com.n:0,tpsS=sc.sem.n?(isNew()?sc.sem.tokn:sc.sem.tok)/sc.sem.n:0;
+  let h=`<div class="tiles">
+   ${tile({icon:'spark',label:'Tokens sob skill',value:fmtP(tk(cs)/T),sub:`${fmtN(tk(cs))} em ${fmtInt(cs.msgs)} respostas`,tip:'Respostas marcadas pelo Claude Code como feitas sob uma skill (todos os turnos enquanto ela está ativa).',meter:{v:tk(cs)/T}})}
+   ${tile({icon:'scale',label:'Por resposta: skill × sem skill',value:`${fmtN(tpr(cs))} <span class="muted" style="font-size:20px">× ${fmtN(base)}</span>`,sub:base?`sob skill ${pctTxt(tpr(cs)/base-1)} que a conversa sem skill`:'',cls:base&&tpr(cs)/base>1.25?'warn':'',tip:'Tokens médios por resposta sob skill contra a conversa principal sem skill. Correlação, não causa: skills tendem a ser chamadas em trabalho mais longo.'})}
+   ${tile({icon:'chat',label:'Sessões com skill',value:`${fmtInt(sc.com.n)} <span class="muted" style="font-size:20px">de ${fmtInt(nS)}</span>`,sub:`${fmtInt(sc.sem.n)} sessões sem nenhuma skill`,tip:'Sessão em que pelo menos uma skill foi acionada.'})}
+   ${tile({icon:'bot',label:'Tokens em subagentes',value:fmtN(tk(cb)),sub:`${fmtP(tk(cb)/T)} do total · ${fmtInt(ar)} execuções`,meter:{v:tk(cb)/T}})}
+  </div>`;
+  const orig=[{n:'Conversa sem skill',o:cm},{n:'Sob skill',o:cs},{n:'Subagentes',o:cb}].map(({n,o})=>({n,msgs:o.msgs,v:tk(o),tpr:tpr(o),ctx:o.msgs?o.ctx/o.msgs:0,out:o.msgs?o.out/o.msgs:0,dv:base&&o.msgs&&n!=='Conversa sem skill'?tpr(o)/base-1:NaN}));
+  const grp=[{n:'Sessões com skill',g:sc.com},{n:'Sessões sem nenhuma skill',g:sc.sem}].map(({n,g})=>{const v=isNew()?g.tokn:g.tok;return {n,sess:g.n,msgs:g.msgs,v,tps:g.n?v/g.n:0,rps:g.n?g.msgs/g.n:0,tpr:g.msgs?v/g.msgs:0}});
+  h+=`<div class="g"><div class="c6">${card('Sob skill × sem skill',
+     `<p class="lead">Por resposta</p>`+table('orig',[{k:'n',h:'Origem',tx:1},{k:'msgs',h:'Respostas',f:fmtInt},{k:'tpr',h:'Tok/resposta',f:fmtN},{k:'dv',h:'vs sem skill',f:x=>isNaN(x)?'<span class="muted">—</span>':delta(x)},{k:'ctx',h:'Contexto médio',f:fmtN},{k:'v',h:'Tokens',f:fmtN,bar:1}],orig,{limit:5,empty:''})+
+     `<h3 class="sub">Por sessão</h3>`+table('grp',[{k:'n',h:'Grupo',tx:1},{k:'sess',h:'Sessões',f:fmtInt},{k:'tps',h:'Tok/sessão',f:fmtN},{k:'tpr',h:'Tok/resposta',f:fmtN},{k:'v',h:'Tokens',f:fmtN,bar:1}],grp,{limit:5,empty:''}),
+     {tip:'<b>Leia com cuidado:</b> isto mostra correlação. Sessões com skill costumam ser as mais longas e de trabalho mais complexo, então gastar mais tokens nelas não quer dizer que a skill causou o gasto. A comparação mais justa é por resposta.'})}</div>
+   <div class="c6">${card('Tokens por resposta, por skill',chart('ch-sk','h-l',()=>skillBarOpt(S,base)),{tip:'Só skills com 15 respostas ou mais. A linha tracejada é a média de uma resposta na conversa <b>sem skill</b>: skills à direita da linha têm respostas mais pesadas que o normal (contexto maior ou texto de skill grande).',meta:'linha = conversa sem skill'})}</div></div>`;
+  h+=`<div class="g"><div class="c12">${card('Skills',table('skills',[
+    {k:'key',h:'Skill',tx:1},{k:'invocations',h:'Invocações',f:fmtInt},{k:'sessions',h:'Sessões',f:fmtInt},{k:'msgs',h:'Respostas',f:fmtInt},
+    {k:'tpr',h:'Tok/resposta',f:x=>x?fmtN(x):'—'},{k:'dv',h:'vs sem skill',f:(x,r)=>r.msgs>=15&&base?delta(r.tpr/base-1):'<span class="muted" title="poucas respostas">—</span>',tip:'Tokens por resposta sob a skill contra a conversa sem skill. Só com 15+ respostas.'},
+    {k:'ctxM',h:'Contexto médio',f:x=>x?fmtN(x):'—'},{k:'txtM',h:'Texto da skill',f:x=>x?fmtN(x):'—',tip:'Tamanho do texto da skill, que entra no contexto cada vez que ela é carregada.'},
+    {k:'out',h:'Saída',f:fmtN},{k:'v',h:isNew()?'Tokens novos':'Tokens',f:fmtN,bar:1}],S,{limit:12,empty:'Nenhuma skill no período.'}),{right:searchBox('skills')+`<span class="muted small">${fmtInt(si)} invocações</span>`})}</div></div>
+   <div class="g"><div class="c12">${card('Subagentes',table('agents',[{k:'key',h:'Tipo',tx:1},{k:'runs',h:'Execuções',f:fmtInt},{k:'msgs',h:'Respostas',f:fmtInt},{k:'tpe',h:'Tok/execução',f:x=>x?fmtN(x):'—'},{k:'tpr',h:'Tok/resposta',f:x=>x?fmtN(x):'—'},{k:'ctxM',h:'Contexto médio',f:x=>x?fmtN(x):'—'},{k:'out',h:'Saída',f:fmtN},{k:'v',h:isNew()?'Tokens novos':'Tokens',f:fmtN,bar:1}],A,{limit:12,empty:'Nenhum subagente no período.'}),{tip:'Tokens dos turnos executados dentro de subagentes, por tipo. Só aparecem subagentes cujos turnos foram gravados nos transcritos.'})}</div></div>`;
+  return h}
+function skillBarOpt(S,base){
+  const R=S.filter(s=>s.msgs>=15).sort((a,b)=>b.tpr-a.tpr).slice(0,14);
+  if(!R.length)return emptyOpt();
+  const rev=[...R].reverse();
+  return {grid:{left:6,right:30,top:14,bottom:4,containLabel:true},
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const s=rev[ps[0].dataIndex];return `<b>${esc(s.key)}</b><br>${fmtN(s.tpr)} por resposta${base?' ('+pctTxt(s.tpr/base-1)+' vs sem skill)':''}<br><span style="opacity:.75">${fmtInt(s.msgs)} respostas · ${fmtN(s.v)} ${tokWord()}</span>`}},
+   xAxis:axV(fmtNax),yAxis:axC(rev.map(s=>s.key.length>30?s.key.slice(0,29)+'…':s.key),{axisLabel:{color:cv('--t2'),fontSize:12,hideOverlap:false}}),
+   series:[{type:'bar',barMaxWidth:18,data:rev.map(s=>({value:s.tpr,itemStyle:{color:base&&s.tpr>base*1.25?cv('--s2'):cv('--s1'),borderRadius:[0,4,4,0]}})),
+     markLine:base?{silent:true,symbol:'none',lineStyle:{color:cv('--t1'),type:'dashed',width:1.2},label:{position:'insideEndTop',color:cv('--t2'),fontSize:12,formatter:'sem skill '+fmtN(base)},data:[{xAxis:base}]}:undefined}]}}
 
 /* =============================== DESPERDÍCIO =============================== */
 const causaNome=c=>c.startsWith('sem pausa')?'Sem pausa (troca de modelo/esforço)':c[0].toUpperCase()+c.slice(1);
 function desp(){
-  const rg=D.regravacoes,tot=D.totals.cost||1,F=D.faixasContexto||[],P=D.sessoesParadas||[],RL=D.releituras.total;
-  const pausa=rg.porCausa.filter(c=>/^pausa de (1 |4 |mais)/.test(c.causa)).reduce((a,c)=>a+c.cost,0);
-  const acima=F.filter(f=>f.faixa.startsWith('400')||f.faixa.startsWith('mais')).reduce((a,f)=>a+f.cost,0);
-  const share=v=>({v:v/tot,cls:v/tot>.1?'warn':''});
+  const rg=D.regravacoes,F=D.faixasContexto||[],P=D.sessoesParadas||[],RL=D.releituras.total,t=D.totals;
+  const TK=tk(t)||1,TN=t.tokn||1;
+  const pausa=rg.porCausa.filter(c=>/^pausa de (1 |4 |mais)/.test(c.causa)).reduce((a,c)=>a+c.tok,0);
+  const acima=F.filter(f=>f.faixa.startsWith('400')||f.faixa.startsWith('mais')).reduce((a,f)=>a+tk(f),0);
+  const rlv=pk(RL);
+  const share=(v,d)=>({v:v/d,cls:v/d>.1?'warn':''});
   let h=`<div class="tiles">
-   ${tile({icon:'redo',label:'Regravação de cache',value:fmtC(rg.total.cost),sub:`${fmtInt(rg.total.n)} vezes · ${fmtP(rg.total.cost/tot)} do custo`,tip:'Respostas que gravaram no cache pelo menos metade do contexto: o cache tinha expirado (pausa), houve compactação ou troca de modelo.',meter:share(rg.total.cost),cls:'warn'})}
-   ${tile({icon:'pause',label:'Pausa > 1 h',value:fmtC(pausa),sub:`${fmtP(pausa/tot)} do custo`,tip:'Parte das regravações que veio de voltar a uma sessão grande depois de mais de 1 hora parada.',meter:share(pausa),cls:'warn'})}
-   ${tile({icon:'expand',label:'Contexto > 400 mil',value:fmtC(acima),sub:`${fmtP(acima/tot)} do custo`,tip:'Respostas com contexto acima de 400 mil tokens: cada uma custa caro só por reler. É a hora de /compact ou sessão nova.',meter:share(acima),cls:'warn'})}
-   ${tile({icon:'repeat',label:'Releituras',value:fmtC(RL.cost),sub:`${fmtInt(RL.n)} vezes · ${fmtN(RL.tok)} tokens`,tip:'A mesma consulta (arquivo, ticket, tarefa, documento) feita de novo antes de uma compactação, quando o resultado ainda estava no contexto. Ler um arquivo depois de editá-lo não conta.',meter:share(RL.cost),cls:'warn'})}
+   ${tile({icon:'redo',label:'Regravação de cache',value:fmtN(rg.total.tok),sub:`${fmtInt(rg.total.n)} vezes · ${fmtP(rg.total.tok/TN)} dos tokens novos`,tip:'Tokens gravados de novo no cache em respostas que gravaram pelo menos metade do contexto: o cache tinha expirado (pausa), houve compactação ou troca de modelo.',meter:share(rg.total.tok,TN),cls:'warn'})}
+   ${tile({icon:'pause',label:'Pausa > 1 h',value:fmtN(pausa),sub:`${fmtP(pausa/TN)} dos tokens novos`,tip:'Parte das regravações que veio de voltar a uma sessão grande depois de mais de 1 hora parada.',meter:share(pausa,TN),cls:'warn'})}
+   ${tile({icon:'expand',label:'Contexto > 400 mil',value:fmtN(acima),sub:`${fmtP(acima/TK)} dos ${tokWord()}`,tip:'Tokens das respostas dadas com contexto acima de 400 mil: cada uma relê tudo isso só para responder. É a hora de /compact ou sessão nova.',meter:share(acima,TK),cls:'warn'})}
+   ${tile({icon:'repeat',label:'Releituras',value:fmtN(rlv),sub:`${fmtInt(RL.n)} vezes · ${fmtN(RL.tok)} tokens do item`,tip:'A mesma consulta (arquivo, ticket, tarefa, documento) feita de novo antes de uma compactação, quando o resultado ainda estava no contexto. O número soma o resultado e o quanto ele foi relido pelas respostas seguintes. Ler um arquivo depois de editá-lo não conta.',meter:share(rlv,TK),cls:'warn'})}
   </div>`;
   const Q=P.filter(p=>p.quente),X=P.filter(p=>!p.quente);
   const hot=Q.length?`<div class="hot">${Q.slice(0,9).map(p=>{const f=p.minRestantes/(p.ttl||60);
     return `<div class="hotc" data-sid="${esc(p.id)}"><span class="tt">${esc(p.title)}</span><span class="ts">${esc(p.project)}</span>
      <div class="row2"><span>cache vale por mais <b>${fmtMin(p.minRestantes)}</b></span><span>${fmtN(p.ctx)} tokens</span></div>
      <div class="meter ${f<.2?'bad':f<.5?'warn':'good'}" style="margin-top:8px"><i style="width:${Math.max(2,f*100)}%"></i></div>
-     <div class="row2"><span>se expirar, voltar custa</span><b>${fmtC(p.custoVolta)}</b></div></div>`}).join('')}</div>`:'';
+     <div class="row2"><span>se expirar, voltar regrava</span><b>${fmtN(p.tokVolta)}</b></div></div>`}).join('')}</div>`:'';
   h+=`<div class="g"><div class="c12">${card('Sessões grandes paradas',
     (Q.length?`<h3 class="sub" style="margin-top:0">${ic('flame')} Com cache ainda quente: volte ou rode /compact antes de o tempo acabar</h3>${hot}`:'')+
-    (X.length?`<h3 class="sub">Com cache expirado: a 1ª resposta ao voltar regrava o contexto inteiro</h3>`+table('par',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'last',h:'Última msg',f:fmtD},{k:'paradaMin',h:'Parada há',f:fmtMin},{k:'ctx',h:'Contexto',f:fmtN},{k:'custoVolta',h:'Custo para voltar',f:fmtC,bar:1}],X,{limit:6,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}):'')+
+    (X.length?`<h3 class="sub">Com cache expirado: a 1ª resposta ao voltar regrava o contexto inteiro</h3>`+table('par',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'last',h:'Última msg',f:fmtD},{k:'paradaMin',h:'Parada há',f:fmtMin},{k:'ctx',h:'Contexto',f:fmtN},{k:'tokVolta',h:'Tokens para voltar',f:fmtN,bar:1}],X,{limit:6,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}):'')+
     (!P.length?'<div class="empty">Nenhuma sessão grande parada nos últimos 7 dias.</div>':''),
     {tip:'Conversa principal com mais de 100 mil tokens de contexto, parada há até 7 dias. Quente = o cache ainda vale (voltar agora relê barato). Expirada = a primeira resposta ao voltar regrava tudo. Para limpar sem pagar a regravação, não abra a sessão: use list_sessions/clear_session a partir de outra.',
      right:(Q.length?badge('b-warn','flame',Q.length+' quente'+(Q.length>1?'s':'')):'')+(X.length?badge('b-n','',X.length+' expirada'+(X.length>1?'s':'')):'')})}</div></div>`;
-  h+=`<div class="g"><div class="c6">${card('Regravações por causa',rankBars(rg.porCausa,{v:'cost',name:r=>causaNome(r.causa),tip:r=>`<b>${esc(r.causa)}</b><br>${fmtC(r.cost)} · ${fmtInt(r.n)} vezes · ${fmtN(r.tok)} tokens`,color:'var(--s2)'}),{tip:'Resposta que gravou no cache pelo menos metade do contexto. A causa vem do intervalo desde a resposta anterior.'})}</div>
-   <div class="c6">${card('Custo por tamanho do contexto',chart('ch-faixa','h-s',()=>faixaOpt(F,tot)),{tip:'Tamanho do contexto em cada resposta. Acima de 200–400 mil, cada resposta custa caro só por reler: compacte no fim de cada entrega.'})}</div></div>`;
-  h+=`<div class="g"><div class="c6">${card('Maiores regravações',table('rwe',[{k:'ts',h:'Quando',f:fmtD},{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'gapMin',h:'Pausa',f:fmtMin},{k:'causa',h:'Causa',l:1,f:v=>esc(causaNome(v))},{k:'cost',h:'Custo',f:fmtC,bar:1}],rg.maiores,{limit:6,row:r=>` class="click" data-sid="${esc(r.id)}"`}),{tip:'Uma resposta cada. “Pausa” = tempo desde a resposta anterior.'})}</div>
-   <div class="c6">${card('Sessões mais retomadas depois de pausa',table('rws',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'n',h:'Retomadas',f:fmtInt},{k:'maxCtx',h:'Contexto máx.',f:fmtN},{k:'cost',h:'Custo',f:fmtC,bar:1}],rg.porSessao,{limit:6,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}),{tip:'Quantas vezes a sessão foi retomada com o cache expirado (pausas de mais de 5 min).'})}</div></div>`;
+  h+=`<div class="g"><div class="c6">${card('Regravações por causa',rankBars(rg.porCausa,{v:'tok',name:r=>causaNome(r.causa),tip:r=>`<b>${esc(r.causa)}</b><br>${fmtN(r.tok)} tokens · ${fmtInt(r.n)} vezes`,color:'var(--s2)'}),{tip:'Resposta que gravou no cache pelo menos metade do contexto. A causa vem do intervalo desde a resposta anterior.'})}</div>
+   <div class="c6">${card('Tokens por tamanho do contexto',chart('ch-faixa','h-s',()=>faixaOpt(F,TK)),{tip:'Tamanho do contexto em cada resposta. Acima de 200–400 mil, cada resposta relê muito só para responder: compacte no fim de cada entrega.'})}</div></div>`;
+  h+=`<div class="g"><div class="c6">${card('Maiores regravações',table('rwe',[{k:'ts',h:'Quando',f:fmtD},{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'gapMin',h:'Pausa',f:fmtMin},{k:'causa',h:'Causa',l:1,f:v=>esc(causaNome(v))},{k:'tok',h:'Tokens',f:fmtN,bar:1}],rg.maiores,{limit:6,row:r=>` class="click" data-sid="${esc(r.id)}"`}),{tip:'Uma resposta cada. “Pausa” = tempo desde a resposta anterior.'})}</div>
+   <div class="c6">${card('Sessões mais retomadas depois de pausa',table('rws',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'n',h:'Retomadas',f:fmtInt},{k:'maxCtx',h:'Contexto máx.',f:fmtN},{k:'tok',h:'Tokens',f:fmtN,bar:1}],rg.porSessao,{limit:6,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}),{tip:'Quantas vezes a sessão foi retomada com o cache expirado (pausas de mais de 5 min).'})}</div></div>`;
   const C=D.compactacoes;
   const cmpTop=C.porGatilho.map(g=>`<div class="cmp">${badge(g.trigger==='auto'?'b-warn':'b-acc',g.trigger==='auto'?'alert':'ok',(g.trigger==='auto'?'automáticas':g.trigger==='manual'?'manuais':esc(g.trigger))+': '+fmtInt(g.n))}<span class="big">${fmtN(g.preMedio)}</span><span class="arrow">→</span><span class="big">${fmtN(g.postMedio)}</span><span class="muted small">média antes → depois</span></div>`).join('');
-  h+=`<div class="g"><div class="c6">${card('Releituras do mesmo item',table('rel',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'tool',h:'Ferramenta',l:1},{k:'label',h:'Item',l:1,f:v=>`<span class="ts" style="max-width:220px">${esc(v)}</span>`},{k:'n',h:'Vezes',f:fmtInt},{k:'cost',h:'Custo',f:fmtC,bar:1}],D.releituras.maiores,{limit:6,keys:['label','tool'],row:r=>` class="click" data-sid="${esc(r.id)}"`,empty:'Nenhuma releitura no período.'}),{tip:'Mesma consulta feita de novo antes de uma compactação, quando o resultado ainda estava no contexto.',meta:`${fmtInt(RL.n)} releituras · ${fmtC(RL.cost)}`})}</div>
+  const REL=D.releituras.maiores.map(r=>({...r,v:pk(r)}));
+  h+=`<div class="g"><div class="c6">${card('Releituras do mesmo item',table('rel',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'tool',h:'Ferramenta',l:1},{k:'label',h:'Item',l:1,f:v=>`<span class="ts" style="max-width:220px">${esc(v)}</span>`},{k:'n',h:'Vezes',f:fmtInt},{k:'v',h:'Tokens',f:fmtN,bar:1}],REL,{limit:6,keys:['label','tool'],row:r=>` class="click" data-sid="${esc(r.id)}"`,empty:'Nenhuma releitura no período.'}),{tip:'Mesma consulta feita de novo antes de uma compactação, quando o resultado ainda estava no contexto.',meta:`${fmtInt(RL.n)} releituras · ${fmtN(rlv)}`})}</div>
    <div class="c6">${card('Compactações',(cmpTop||'<div class="empty">Nenhuma compactação no período.</div>')+table('cmp',[{k:'ts',h:'Quando',f:fmtD},{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'trigger',h:'Tipo',f:v=>v==='auto'?badge('b-warn','','automática'):v==='manual'?badge('b-acc','','manual'):esc(v)},{k:'pre',h:'Antes',f:fmtN},{k:'post',h:'Depois',f:fmtN}],C.lista,{limit:5,row:r=>` class="click" data-sid="${esc(r.id)}"`,empty:''}),{tip:'Registradas pelo próprio Claude Code. Automática = o contexto encheu; manual = /compact. Compactar antes, no fim de uma entrega, evita as respostas acima de 400 mil.'})}</div></div>`;
   return h}
 function faixaOpt(F,tot){
-  if(!F.some(f=>f.cost>0))return emptyOpt();
+  if(!F.some(f=>tk(f)>0))return emptyOpt();
   const cols=['--ord0','--ord1','--ord2','--ord3','--ord4'].map(cv);
   return {grid:{left:6,right:14,top:30,bottom:4,containLabel:true},
-   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const f=F[ps[0].dataIndex];return `<b>Contexto ${esc(f.faixa)}</b><br>${fmtC(f.cost)} · ${fmtP(f.cost/tot)} do custo<br><span style="opacity:.75">${fmtInt(f.msgs)} respostas</span>`}},
-   xAxis:axC(F.map(f=>f.faixa),{axisLabel:{color:cv('--t2'),fontSize:12,interval:0}}),yAxis:axV(fmtCax),
-   series:[{type:'bar',barMaxWidth:56,data:F.map((f,i)=>({value:f.cost,itemStyle:{color:cols[i]||cols[4],borderRadius:[4,4,0,0]},label:{show:true,position:'top',color:cv('--t1'),fontSize:12,fontWeight:650,formatter:()=>fmtP(f.cost/tot)}})),
-     markArea:{silent:true,itemStyle:{color:cv('--warn-bg'),opacity:.7},label:{show:true,position:'insideTop',color:cv('--warn-t'),fontWeight:650,fontSize:12,formatter:'zona cara'},data:[[{xAxis:F[3]&&F[3].faixa},{xAxis:F[4]&&F[4].faixa}]]}}]}}
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const f=F[ps[0].dataIndex];return `<b>Contexto ${esc(f.faixa)}</b><br>${fmtN(tk(f))} ${tokWord()} · ${fmtP(tk(f)/tot)}<br><span style="opacity:.75">${fmtInt(f.msgs)} respostas</span>`}},
+   xAxis:axC(F.map(f=>f.faixa),{axisLabel:{color:cv('--t2'),fontSize:12,interval:0}}),yAxis:axV(fmtNax),
+   series:[{type:'bar',barMaxWidth:56,data:F.map((f,i)=>({value:tk(f),itemStyle:{color:cols[i]||cols[4],borderRadius:[4,4,0,0]},label:{show:true,position:'top',color:cv('--t1'),fontSize:12,fontWeight:650,formatter:()=>fmtP(tk(f)/tot)}})),
+     markArea:{silent:true,itemStyle:{color:cv('--warn-bg'),opacity:.7},label:{show:true,position:'insideTop',color:cv('--warn-t'),fontWeight:650,fontSize:12,formatter:'zona pesada'},data:[[{xAxis:F[3]&&F[3].faixa},{xAxis:F[4]&&F[4].faixa}]]}}]}}
 
 /* =============================== CONTEXTO =============================== */
 function ctx(){
-  const tot=D.totals.cost||1,I=D.injetado,IM=D.imagens,P=D.piso,C=D.compactacoes.porGatilho;
+  const TK=tk(D.totals)||1,I=D.injetado,IM=D.imagens,P=D.piso,C=D.compactacoes.porGatilho;
   const nA=(C.find(g=>g.trigger==='auto')||{n:0}).n,nM=(C.find(g=>g.trigger==='manual')||{n:0}).n;
   let h=`<div class="tiles">
-   ${tile({icon:'floor',label:'Piso fixo',value:fmtN(P.mediana)+' tok',sub:`contexto da 1ª resposta · ${fmtInt(P.n)} sessões`,tip:'Mediana do contexto na 1ª resposta de cada sessão: prompt do sistema, ferramentas, CLAUDE.md, plugins e o 1º pedido. Tudo isso é pago em toda resposta.'})}
-   ${tile({icon:'file',label:'Texto injetado',value:fmtC(I.total.cost),sub:`${fmtP(I.total.cost/tot)} do custo · ${fmtN(I.total.tok)} tokens`,tip:'Listas de skills, ferramentas e agentes, instruções dos MCP, texto das skills, saída de hooks, CLAUDE.md, lembretes e imagens coladas. Custo = gravar uma vez e reler a cada resposta até a próxima compactação.',meter:{v:I.total.cost/tot}})}
-   ${tile({icon:'image',label:'Imagens',value:fmtC(IM.total.cost),sub:`${fmtInt(IM.total.n)} imagens · ${fmtN(IM.total.tok)} tokens`,tip:'Prints de ferramenta (Playwright, Read de imagem, anexos de ticket) e imagens coladas. Tokens estimados pelo tamanho em pixels.'})}
+   ${tile({icon:'floor',label:'Piso fixo',value:fmtN(P.mediana)+' tok',sub:`contexto da 1ª resposta · ${fmtInt(P.n)} sessões`,tip:'Mediana do contexto na 1ª resposta de cada sessão: prompt do sistema, ferramentas, CLAUDE.md, plugins e o 1º pedido. Tudo isso é relido em toda resposta.'})}
+   ${tile({icon:'file',label:'Texto injetado',value:fmtN(pk(I.total)),sub:`${fmtP(pk(I.total)/TK)} dos ${tokWord()} · ${fmtN(I.total.tok)} tokens do texto`,tip:'Listas de skills, ferramentas e agentes, instruções dos MCP, texto das skills, saída de hooks, CLAUDE.md, lembretes e imagens coladas. Conta o texto uma vez e o quanto ele foi relido a cada resposta até a próxima compactação.',meter:{v:pk(I.total)/TK}})}
+   ${tile({icon:'image',label:'Imagens',value:fmtN(pk(IM.total)),sub:`${fmtInt(IM.total.n)} imagens · ${fmtN(IM.total.tok)} tokens das imagens`,tip:'Prints de ferramenta (Playwright, Read de imagem, anexos de ticket) e imagens coladas. Tokens estimados pelo tamanho em pixels, mais o quanto foram relidos.'})}
    ${tile({icon:'compress',label:'Compactações',value:`${fmtInt(nA)} <span class="muted" style="font-size:20px">auto</span> · ${fmtInt(nM)} <span class="muted" style="font-size:20px">manual</span>`,sub:nA&&!nM?'só automáticas: o contexto chegou a encher':'automáticas / manuais (/compact)',tip:'Rodar /compact no fim de cada entrega evita que o contexto encha e as respostas passem de 400 mil.',cls:nA&&!nM?'warn':''})}
   </div>`;
-  h+=`<div class="g"><div class="c6">${card('O que entra no contexto sem ser ferramenta',rankBars(I.porCategoria,{v:'cost',name:r=>r.cat,tip:r=>`<b>${esc(r.cat)}</b><br>${fmtC(r.cost)} · ${fmtN(r.tok)} tokens · ${fmtInt(r.n)} vezes`,max:14,color:'var(--s5)'}),{tip:'Custo = gravar uma vez e reler a cada resposta até a próxima compactação.'})}</div>
-   <div class="c6">${card('Itens que mais pesaram',table('injn',[{k:'nome',h:'Item',tx:1,f:(v,r)=>`<span class="tt">${esc(v)}</span><span class="ts">${esc(r.cat)}</span>`},{k:'n',h:'Vezes',f:fmtInt},{k:'tok',h:'Tokens',f:fmtN},{k:'cost',h:'Custo',f:fmtC,bar:1}],I.porNome,{limit:8,keys:['cat']}),{tip:'Qual skill, hook ou arquivo pesou mais.',right:searchBox('injn')})}</div></div>`;
+  const IC=I.porCategoria.map(r=>({...r,v:pk(r)})),IN=I.porNome.map(r=>({...r,v:pk(r)})),IMG=IM.porOrigem.map(r=>({...r,v:pk(r)}));
+  const lbl=isNew()?'Tokens do texto':'Tokens (texto + relido)';
+  h+=`<div class="g"><div class="c6">${card('O que entra no contexto sem ser ferramenta',rankBars(IC,{v:'v',name:r=>r.cat,tip:r=>`<b>${esc(r.cat)}</b><br>${fmtN(pk(r))} ${tokWord()} · texto de ${fmtN(r.tok)} · ${fmtInt(r.n)} vezes`,max:14,color:'var(--s5)'}),{tip:'Texto que entra uma vez e é relido a cada resposta até a próxima compactação. Em “sem cache lido” conta só o texto.'})}</div>
+   <div class="c6">${card('Itens que mais pesaram',table('injn',[{k:'nome',h:'Item',tx:1,f:(v,r)=>`<span class="tt">${esc(v)}</span><span class="ts">${esc(r.cat)}</span>`},{k:'n',h:'Vezes',f:fmtInt},{k:'tok',h:'Texto',f:fmtN},{k:'v',h:lbl,f:fmtN,bar:1}],IN,{limit:8,keys:['cat']}),{tip:'Qual skill, hook ou arquivo pesou mais.',right:searchBox('injn')})}</div></div>`;
   h+=`<div class="g"><div class="c8">${card('Piso fixo por dia',chart('ch-piso','h-m',pisoOpt),{tip:'Contexto mediano da 1ª resposta das sessões do dia. Sobe quando entra plugin, MCP ou skill nova: serve para ver o efeito de uma mudança.'})}</div>
    <div class="c4">${card('Piso por interface',table('pis',[{k:'origem',h:'Interface',tx:1,f:v=>esc(ENTRY[v]||v)},{k:'n',h:'Sessões',f:fmtInt},{k:'min',h:'Mín.',f:fmtN},{k:'mediana',h:'Mediana',f:fmtN},{k:'max',h:'Máx.',f:fmtN}],P.porOrigem,{limit:5})+'<h3 class="sub">Subagentes (1ª resposta)</h3>'+table('pisa',[{k:'tipo',h:'Tipo',tx:1},{k:'n',h:'Execuções',f:fmtInt},{k:'mediana',h:'Mediana',f:fmtN}],P.subagentes,{limit:5}))}</div></div>`;
-  h+=`<div class="g"><div class="c12">${card('Imagens por origem',table('img',[{k:'origem',h:'Origem',tx:1},{k:'n',h:'Imagens',f:fmtInt},{k:'tok',h:'Tokens',f:fmtN},{k:'cost',h:'Custo',f:fmtC,bar:1}],IM.porOrigem,{limit:8,empty:'Nenhuma imagem no período.'}),{tip:'Tokens estimados pelo tamanho em pixels (largura × altura / 750, depois da redução que a API faz).'})}</div></div>`;
+  h+=`<div class="g"><div class="c12">${card('Imagens por origem',table('img',[{k:'origem',h:'Origem',tx:1},{k:'n',h:'Imagens',f:fmtInt},{k:'tok',h:'Tokens da imagem',f:fmtN},{k:'v',h:lbl,f:fmtN,bar:1}],IMG,{limit:8,empty:'Nenhuma imagem no período.'}),{tip:'Tokens estimados pelo tamanho em pixels (largura × altura / 750, depois da redução que a API faz).'})}</div></div>`;
   return h}
 function pisoOpt(){
   const ds=D.piso.porDia;if(!ds.length)return emptyOpt();
@@ -694,82 +952,100 @@ function pisoOpt(){
 
 /* =============================== SESSÕES =============================== */
 function sess(){
-  return `<div class="g"><div class="c4">${card('Projetos que mais custaram',rankBars(D.byProject,{v:'cost',name:r=>r.key,tip:r=>`<b>${esc(r.key)}</b><br>${fmtC(r.cost)} · ${fmtInt(r.msgs)} respostas`,max:14}),{meta:fmtInt(D.byProject.length)+' projetos'})}</div>
-  <div class="c8">${card('Sessões',table('sess',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'last',h:'Última msg',f:fmtD},{k:'msgs',h:'Resp.',f:fmtInt},{k:'maxCtx',h:'Contexto máx.',f:fmtN,tip:'Maior prompt (entrada + cache) numa única resposta.'},{k:'cacheShare',h:'Cache',f:fmtP,tip:'Parte do prompt lida do cache.'},{k:'subCost',h:'Subagentes',f:v=>v>=.005?fmtC(v):'<span class="muted">—</span>',tip:'Parte do custo feita por subagentes.'},{k:'cost',h:'Custo',f:fmtC,bar:1}],D.sessions,{limit:15,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}),
+  const SS=D.sessions.map(s=>({...s,v:tk(s),sv:isNew()?s.subTokn:s.subTok})),PR=D.byProject.map(r=>({...r,v:tk(r)}));
+  return `<div class="g"><div class="c4">${card('Projetos que mais gastaram',rankBars(PR,{v:'v',name:r=>r.key,tip:r=>`<b>${esc(r.key)}</b><br>${fmtN(tk(r))} ${tokWord()} · ${fmtInt(r.msgs)} respostas`,max:14}),{meta:fmtInt(D.byProject.length)+' projetos'})}</div>
+  <div class="c8">${card('Sessões',table('sess',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'skills',h:'Skills',l:1,f:skillsCell,tip:'Skills acionadas na sessão. “sem skill” = nenhuma.'},{k:'last',h:'Última msg',f:fmtD},{k:'msgs',h:'Resp.',f:fmtInt},{k:'maxCtx',h:'Contexto máx.',f:fmtN,tip:'Maior prompt (entrada + cache) numa única resposta.'},{k:'cacheShare',h:'Cache',f:fmtP,tip:'Parte do prompt lida do cache.'},{k:'sv',h:'Subagentes',f:v=>v>0?fmtN(v):'<span class="muted">—</span>',tip:'Tokens gastos por subagentes.'},{k:'v',h:isNew()?'Tokens novos':'Tokens',f:fmtN,bar:1}],SS,{limit:15,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}),
     {tip:'Clique numa linha para ver a curva de contexto, as compactações e os resultados de ferramenta que mais pesaram.',right:`<span class="muted small">${fmtInt(D.sessionCount)} no período</span>${searchBox('sess')}`})}</div></div>`}
 
 async function openSession(id){
-  $('#drawer').classList.add('open');$('#scrim').classList.add('open');
+  $('#drawer').classList.add('open');$('#scrim').classList.add('open');DR=null;DRK='sess';
   $('#drawer').innerHTML=`<div class="dh"><h2>Carregando…</h2><button class="btn ico" data-close aria-label="Fechar">${ic('xmark')}</button></div>`;
   try{const d=await (await fetch('/api/session?id='+encodeURIComponent(id))).json();
     if(d.loading){$('#drawer').querySelector('h2').textContent='Ainda lendo o histórico…';return}
-    DR=d;renderDrawer(true)}catch(e){$('#drawer').querySelector('h2').textContent='Erro: '+e.message}
+    if(DRK!=='sess')return;DR=d;renderDrawer(true)}catch(e){$('#drawer').querySelector('h2').textContent='Erro: '+e.message}
 }
-function renderDrawer(anim){
+function renderDrawer(anim){if(!DR)return;DRK==='dia'?renderDay(anim):renderSession(anim)}
+function renderSession(anim){
   const d=DR;if(!d)return;if(drChart){try{RO.unobserve(drChart.getDom());drChart.dispose()}catch(e){}drChart=null}
   const T=d.turns,close=`<button class="btn ico" data-close aria-label="Fechar">${ic('xmark')}</button>`;
   if(!T.length){$('#drawer').innerHTML=`<div class="dh"><h2>${esc(d.title)}</h2>${close}</div><div class="empty">Sem dados.</div>`;return}
   const M=T.filter(t=>!t.sub),nC=M.filter(t=>t.compact).length,nR=M.filter(t=>t.rw&&!t.compact).length,mx=Math.max(...M.map(t=>t.ctx),0);
-  const sub=T.filter(t=>t.sub).reduce((a,t)=>a+t.cost,0),total=T[T.length-1].cum;
+  const sub=T.filter(t=>t.sub).reduce((a,t)=>a+tk(t),0),total=isNew()?T[T.length-1].cumTokn:T[T.length-1].cumTok;
+  const skills=[...new Set(T.map(t=>t.sk).filter(Boolean))];
   const big=T.flatMap(t=>t.bigResult.map(b=>({ts:t.ts,tok:b[0],tool:b[1]}))).sort((a,b)=>b.tok-a.tok).slice(0,10);
-  $('#drawer').innerHTML=`<div class="dh"><div style="flex:1;min-width:0"><h2>${esc(d.title)}</h2><div class="muted" style="margin-top:6px">${ic('folder')} ${esc(d.project)}</div></div>${close}</div>
-   <div class="tiles">${tile({icon:'coin',label:'Custo total',value:fmtC(total),sub:sub?`${fmtC(sub)} em subagentes`:'sem subagentes'})}${tile({icon:'chat',label:'Respostas',value:fmtInt(d.mainTurns),sub:'na conversa principal'})}${tile({icon:'expand',label:'Contexto máx.',value:fmtN(mx)})}${tile({icon:'compress',label:'Compactações',value:fmtInt(nC),sub:`${fmtInt(nR)} regravações de cache`,cls:nR?'warn':''})}</div>
-   ${card('Tamanho do contexto a cada resposta',`<div class="keys" style="margin-bottom:8px"><span><i style="background:var(--s1)"></i>contexto</span><span><i style="background:var(--bad)"></i>compactação</span><span><i style="background:var(--s2)"></i>regravação do cache (pausa ou troca de modelo)</span></div><div class="chart h-m" id="dr-chart"></div>`,{tip:'Cada ponto é uma resposta da conversa principal. Passe o mouse para ver o horário, a saída, o custo acumulado e as ferramentas usadas.'})}
+  const cum=i=>{let a=0;for(let j=0;j<=i;j++)a+=tk(M[j]);return a};
+  $('#drawer').innerHTML=`<div class="dh"><div style="flex:1;min-width:0"><h2>${esc(d.title)}</h2><div class="muted" style="margin-top:6px">${ic('folder')} ${esc(d.project)}${skills.length?` · ${ic('spark')} ${esc(skills.map(shortSk).join(', '))}`:' · sem skill'}</div></div>${close}</div>
+   <div class="tiles">${tile({icon:'stack',label:isNew()?'Tokens novos':'Tokens totais',value:fmtN(total),sub:sub?`${fmtN(sub)} em subagentes`:'sem subagentes'})}${tile({icon:'chat',label:'Respostas',value:fmtInt(d.mainTurns),sub:'na conversa principal'})}${tile({icon:'expand',label:'Contexto máx.',value:fmtN(mx)})}${tile({icon:'compress',label:'Compactações',value:fmtInt(nC),sub:`${fmtInt(nR)} regravações de cache`,cls:nR?'warn':''})}</div>
+   ${card('Tamanho do contexto a cada resposta',`<div class="keys" style="margin-bottom:8px"><span><i style="background:var(--s1)"></i>contexto</span><span><i style="background:var(--bad)"></i>compactação</span><span><i style="background:var(--s2)"></i>regravação do cache (pausa ou troca de modelo)</span></div><div class="chart h-m" id="dr-chart"></div>`,{tip:'Cada ponto é uma resposta da conversa principal. Passe o mouse para ver o horário, a saída, os tokens acumulados e as ferramentas usadas.'})}
    <div style="height:18px"></div>
    ${card('Maiores resultados de ferramenta',table('big',[{k:'ts',h:'Quando',f:fmtD},{k:'tool',h:'Ferramenta',tx:1,f:toolCell},{k:'tok',h:'Tokens (estimados)',f:fmtN,bar:1}],big,{limit:10,empty:'Nenhum resultado de ferramenta grande.'}))}`;
   if(!window.echarts)return;
   const el=$('#dr-chart'),bad=cv('--bad'),rwc=cv('--s2'),s1=cv('--s1'),surf=cv('--surface');
   drChart=initChart(el,{grid:{left:6,right:16,top:16,bottom:M.length>150?46:4,containLabel:true},
    tooltip:{trigger:'axis',axisPointer:{type:'line',lineStyle:{color:cv('--axis')}},formatter:ps=>{const i=ps[0].dataIndex,t=M[i];
-     return `<b>${fmtD(t.ts)}</b> · resposta ${i+1}<br>contexto ${fmtN(t.ctx)} · saída ${fmtN(t.out)}<br>custo acumulado ${fmtC(t.cum)}${t.tools.length?'<br><span style="opacity:.75">'+esc(t.tools.join(', '))+'</span>':''}${t.compact?'<br><b>compactação</b>':t.rw?'<br><b>regravação do cache</b>':''}${i?'<br><span style="opacity:.75">'+fmtMin((t.ts-M[i-1].ts)/6e4)+' depois da anterior</span>':''}`}},
+     return `<b>${fmtD(t.ts)}</b> · resposta ${i+1}<br>contexto ${fmtN(t.ctx)} · saída ${fmtN(t.out)}<br>${fmtN(cum(i))} ${tokWord()} acumulados${t.sk?'<br>skill <b>'+esc(shortSk(t.sk))+'</b>':''}${t.tools.length?'<br><span style="opacity:.75">'+esc(t.tools.join(', '))+'</span>':''}${t.compact?'<br><b>compactação</b>':t.rw?'<br><b>regravação do cache</b>':''}${i?'<br><span style="opacity:.75">'+fmtMin((t.ts-M[i-1].ts)/6e4)+' depois da anterior</span>':''}`}},
    xAxis:axC(M.map((_,i)=>i+1),{boundaryGap:false}),yAxis:axV(fmtNax,{min:0}),
    dataZoom:M.length>150?[{type:'slider',height:22,bottom:8,borderColor:cv('--line'),fillerColor:'rgba(51,140,237,.15)',textStyle:{color:cv('--t2')}}]:undefined,
    series:[{type:'line',smooth:.15,showAllSymbol:true,symbol:'circle',symbolSize:M.length>120?0:5,lineStyle:{width:2,color:s1},itemStyle:{color:s1},areaStyle:{color:s1,opacity:.1},
      data:M.map(t=>t.compact?{value:t.ctx,symbolSize:11,itemStyle:{color:bad,borderColor:surf,borderWidth:2}}:t.rw?{value:t.ctx,symbolSize:10,itemStyle:{color:rwc,borderColor:surf,borderWidth:2}}:t.ctx)}]},anim);
 }
-function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open');if(drChart){try{RO.unobserve(drChart.getDom());drChart.dispose()}catch(e){}drChart=null}DR=null}
+function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open');if(drChart){try{RO.unobserve(drChart.getDom());drChart.dispose()}catch(e){}drChart=null}DR=null;DRK=''}
 
 /* =============================== FERRAMENTAS =============================== */
 function tool(){
-  const F=D.families,T=D.tools,calls=F.reduce((a,f)=>a+f.calls,0),cc=F.reduce((a,f)=>a+f.ctxCost,0),errs=T.reduce((a,t)=>a+(t.errors||0),0),top=F[0];
+  const F=D.families.map(f=>({...f,v:pk(f)})).sort((a,b)=>b.v-a.v),T=D.tools.map(t=>({...t,v:pk(t)})).sort((a,b)=>b.v-a.v);
+  const calls=F.reduce((a,f)=>a+f.calls,0),cc=F.reduce((a,f)=>a+f.v,0),errs=T.reduce((a,t)=>a+(t.errors||0),0),top=F[0],TK=tk(D.totals)||1;
   let h=`<div class="tiles">
    ${tile({icon:'wrench',label:'Chamadas',value:fmtInt(calls),sub:`${fmtInt(T.length)} ferramentas diferentes`})}
-   ${tile({icon:'coin',label:'Custo no contexto',value:fmtC(cc),sub:`${fmtP(cc/(D.totals.cost||1))} do custo`,tip:`Para cada chamada: tokens do resultado (estimados em ${NF1.format(D.charsPerToken)} caracteres/token) × cada resposta seguinte que o relê do cache, mais a gravação inicial. É o que a ferramenta “custa” depois de rodar.`,meter:{v:cc/(D.totals.cost||1)}})}
-   ${tile({icon:'plug',label:'Origem mais pesada',value:top?esc(top.family==='(nativas)'?'Nativas':top.family):'—',sub:top?`${fmtC(top.ctxCost)} · ${fmtInt(top.calls)} chamadas`:'',tip:top?esc(famName(top.family)):''})}
+   ${tile({icon:'stack',label:'Peso no contexto',value:fmtN(cc),sub:`${fmtP(cc/TK)} dos ${tokWord()}`,tip:`Para cada chamada: tokens do resultado (estimados em ${NF1.format(D.charsPerToken)} caracteres/token) mais o quanto foram relidos pelas respostas seguintes até a próxima compactação. Em “sem cache lido” conta só o resultado.`,meter:{v:cc/TK}})}
+   ${tile({icon:'plug',label:'Origem mais pesada',value:top?esc(top.family==='(nativas)'?'Nativas':top.family):'—',sub:top?`${fmtN(top.v)} · ${fmtInt(top.calls)} chamadas`:'',tip:top?esc(famName(top.family)):''})}
    ${tile({icon:'alert',label:'Erros de ferramenta',value:fmtInt(errs),sub:'resultados marcados como erro',cls:errs?'warn':''})}
   </div>`;
-  h+=`<div class="g"><div class="c4">${card('Peso por origem',rankBars(F,{v:'ctxCost',name:r=>famName(r.family),tip:r=>`<b>${esc(famName(r.family))}</b><br>${fmtC(r.ctxCost)} · ${fmtInt(r.calls)} chamadas<br>${fmtN(r.resultTok)} tokens de resultado · ${fmtInt(r.tools)} ferramentas`,max:14,color:'var(--s2)'}),{tip:'Servidor MCP (ou ferramentas nativas) somado. Passe o mouse para ver chamadas e tokens.'})}</div>
-   <div class="c8">${card('Por ferramenta',table('tools',[{k:'tool',h:'Ferramenta',tx:1,f:(v,r)=>`<span class="tt">${esc(v)}</span><span class="ts">${esc(famName(r.family))}</span>`},{k:'calls',h:'Chamadas',f:fmtInt},{k:'avgTok',h:'Tok/resultado',f:fmtN},{k:'resultTok',h:'Tok total',f:fmtN},{k:'avgTurns',h:'Relido por',f:v=>NF0.format(v)+' resp.',tip:'Em média, quantas respostas seguintes releram o resultado (até a próxima compactação).'},{k:'imgs',h:'Imagens',f:v=>v?fmtInt(v):''},{k:'errors',h:'Erros',f:v=>v?badge('b-warn','',fmtInt(v)):''},{k:'ctxCost',h:'Custo no contexto',f:fmtC,bar:1}],T,{limit:15,keys:['family']}),
+  h+=`<div class="g"><div class="c4">${card('Peso por origem',rankBars(F,{v:'v',name:r=>famName(r.family),tip:r=>`<b>${esc(famName(r.family))}</b><br>${fmtN(r.v)} ${tokWord()} · ${fmtInt(r.calls)} chamadas<br>${fmtN(r.resultTok)} tokens de resultado · ${fmtInt(r.tools)} ferramentas`,max:14,color:'var(--s2)'}),{tip:'Servidor MCP (ou ferramentas nativas) somado. Passe o mouse para ver chamadas e tokens.'})}</div>
+   <div class="c8">${card('Por ferramenta',table('tools',[{k:'tool',h:'Ferramenta',tx:1,f:(v,r)=>`<span class="tt">${esc(v)}</span><span class="ts">${esc(famName(r.family))}</span>`},{k:'calls',h:'Chamadas',f:fmtInt},{k:'avgTok',h:'Tok/resultado',f:fmtN},{k:'resultTok',h:'Tok total',f:fmtN},{k:'avgTurns',h:'Relido por',f:v=>NF0.format(v)+' resp.',tip:'Em média, quantas respostas seguintes releram o resultado (até a próxima compactação).'},{k:'imgs',h:'Imagens',f:v=>v?fmtInt(v):''},{k:'errors',h:'Erros',f:v=>v?badge('b-warn','',fmtInt(v)):''},{k:'v',h:'Peso no contexto',f:fmtN,bar:1}],T,{limit:15,keys:['family']}),
      {tip:'Compactações limitam por quanto tempo um resultado fica no contexto; isso já é considerado. Imagens: tokens estimados pelo tamanho em pixels.',right:searchBox('tools')})}</div></div>`;
   return h}
 
-/* =============================== SKILLS =============================== */
-function skill(){
-  const S=D.skills,A=D.agents,sc=S.reduce((a,s)=>a+s.cost,0),si=S.reduce((a,s)=>a+(s.invocations||0),0),ac=A.reduce((a,s)=>a+s.cost,0),ar=A.reduce((a,s)=>a+(s.runs||0),0);
-  return `<div class="tiles">
-   ${tile({icon:'spark',label:'Custo sob skills',value:fmtC(sc),sub:`${fmtP(sc/(D.totals.cost||1))} do custo`,tip:'Respostas marcadas pelo Claude Code como feitas sob uma skill (todos os turnos enquanto ela está ativa).',meter:{v:sc/(D.totals.cost||1)}})}
-   ${tile({icon:'spark',label:'Skills usadas',value:fmtInt(S.length),sub:`${fmtInt(si)} invocações`})}
-   ${tile({icon:'bot',label:'Custo em subagentes',value:fmtC(ac),sub:`${fmtP(ac/(D.totals.cost||1))} do custo`,meter:{v:ac/(D.totals.cost||1)}})}
-   ${tile({icon:'bot',label:'Execuções de subagente',value:fmtInt(ar),sub:`${fmtInt(A.length)} tipos`})}
-  </div>
-  <div class="g"><div class="c6">${card('Skills',table('skills',[{k:'key',h:'Skill',tx:1},{k:'invocations',h:'Invocações',f:fmtInt},{k:'msgs',h:'Resp.',f:fmtInt},{k:'out',h:'Saída',f:fmtN},{k:'cost',h:'Custo',f:fmtC,bar:1}],S,{limit:12,empty:'Nenhuma skill no período.'}),{right:searchBox('skills')})}</div>
-   <div class="c6">${card('Subagentes',table('agents',[{k:'key',h:'Tipo',tx:1},{k:'runs',h:'Execuções',f:fmtInt},{k:'msgs',h:'Resp.',f:fmtInt},{k:'out',h:'Saída',f:fmtN},{k:'cost',h:'Custo',f:fmtC,bar:1}],A,{limit:12,empty:'Nenhum subagente no período.'}),{tip:'Custo dos turnos executados dentro de subagentes, por tipo. Só aparecem subagentes cujos turnos foram gravados nos transcritos.'})}</div></div>`}
-
-/* =============================== PREÇOS =============================== */
-function calib(){
-  const P=D.pricing,T=D.pricingTiers||{},tol=D.calTolerancia||.03,tolS=D.calTolerSoma||.10,S=D.pricingSources||{};
+/* =============================== US$ E DADOS (única aba em dinheiro) =============================== */
+function seatTile(eq){
+  const n=Math.max(1,days||Math.ceil((D.range[1]-D.range[0])/864e5)),real=seat*n/30,x=real?eq/real:0;
+  return tile({icon:'coin',label:'Consumo × assento',value:NF1.format(x)+'×',sub:`${fmtC(eq)} ÷ ${fmtC(real)} de assento`,tip:`Assento informado: US$ ${NF0.format(seat)}/mês, proporcional a ${n} dias. O consumo equivalente é o uso valorado na tabela da API: não é o que o plano cobra.`,cls:x>1?'warn':''})}
+function dailyCostOpt(S){
+  if(!S.length)return emptyOpt();
+  const avg=S.reduce((a,e)=>a+e.cost,0)/S.length;
+  return {grid:{left:6,right:14,top:24,bottom:4,containLabel:true},
+   tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:cv('--hover'),opacity:.6}},formatter:ps=>{const e=S[ps[0].dataIndex];return `<b>${tsLabel(e.k,1)}</b><br>${fmtC(e.cost)}<br><span style="opacity:.75">${fmtN(e.tok)} tokens · ${fmtInt(e.n)} respostas</span>`}},
+   xAxis:axC(S.map(e=>tsLabel(e.k))),yAxis:axV(fmtCax),
+   series:[{type:'bar',barMaxWidth:24,barCategoryGap:'28%',itemStyle:{color:cv('--s1'),borderRadius:[4,4,0,0]},data:S.map(e=>e.cost),
+     markLine:avg>0?{silent:true,symbol:'none',lineStyle:{color:cv('--t3'),type:'dashed',width:1},label:{show:false},data:[{yAxis:avg}]}:undefined}]}}
+function usd(){
+  const P=D.pricing,T=D.pricingTiers||{},tol=D.calTolerancia||.03,tolS=D.calTolerSoma||.10,S=D.pricingSources||{},t=D.totals,TS=timeSeries();
   const cal=Object.fromEntries(D.calibration.map(c=>[c.model,c]));
   const sit=m=>{const c=cal[m];return c&&c.situacao?c.situacao:'sem dados'};
   const sb=v=>v==='ok'?badge('b-good','ok','ok'):v==='divergente'||v==='sem preço'?badge('b-warn','alert',esc(v)):badge('b-n','',esc(v||'—'));
-  const NFP=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3}),usd=v=>'US$ '+NFP.format(+v||0);
+  const NFP=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3}),usdF=v=>'US$ '+NFP.format(+v||0);
   const sits=D.calibration.filter(c=>c.situacao),nOk=sits.filter(c=>c.situacao==='ok').length,nDiv=sits.length-nOk,I=D.dados||{};
-  let h=`<div class="tiles">
-   ${tile({icon:'check',label:'Modelos conferidos',value:`${fmtInt(nOk)} <span class="muted" style="font-size:20px">de ${fmtInt(sits.length)}</span>`,sub:'batem com o registrado',cls:'good'})}
+  const m=D.semPreco||[];
+  let h=`<div class="banner" style="background:var(--acc-soft)">${ic('info')}<div class="bd"><b>Esta aba é só referência.</b> Valores em dinheiro são o <b>equivalente na tabela de preços da API</b> (tokens × preço): não é o que o plano cobra e não é como o plano conta o limite. Todo o resto do painel mede <b>tokens</b>.</div>
+    <div class="seg" id="cur" role="group" aria-label="Moeda"><button data-c="USD" class="${isBRL()?'':'on'}">US$</button><button data-c="BRL" class="${isBRL()?'on':''}"${FX?'':' disabled'}${tipA(FX?'Mostrar em reais (cotação PTAX)':'Cotação do dólar indisponível')}>R$</button></div></div>`;
+  if(m.length)h+=`<div class="banner bad">${ic('alert')}<div class="bd"><b>Custo incompleto: ${m.length===1?'um modelo está':m.length+' modelos estão'} sem preço.</b> O custo ${m.length===1?'dele':'deles'} fica fora dos totais em dinheiro (nenhum preço é emprestado de outro modelo). Os <b>tokens</b> dele estão contados normalmente. Adicione em <code>pricing.json</code>.
+    ${table('semp',[{k:'model',h:'Modelo',tx:1},{k:'msgs',h:'Respostas',f:fmtInt},{k:'tok',h:'Tokens',f:fmtN},{k:'registradoUSD',h:'Registrado pelo Claude Code',f:fmtC}],m)}</div></div>`;
+  h+=`<div class="tiles">
+   ${tile({icon:'coin',label:'Equivalente no período',value:fmtC(t.cost||0),sub:fmtOther(t.cost||0)||'tabela da API',tip:'Tokens × preço da API, por tipo de token e modelo.',spark:{id:'sp-c',vals:TS.map(e=>e.cost)}})}
+   ${seat?seatTile(t.cost||0):''}
+   ${tile({icon:'check',label:'Modelos conferidos',value:`${fmtInt(nOk)} <span class="muted" style="font-size:20px">de ${fmtInt(sits.length)}</span>`,sub:'preço bate com o registrado',cls:'good'})}
    ${tile({icon:'alert',label:'Divergentes',value:fmtInt(nDiv),sub:nDiv?'investigue faixa, modelo ou sessão retomada':'nenhuma divergência',cls:nDiv?'warn':'good'})}
    ${tile({icon:'file',label:'Arquivos lidos',value:fmtInt(D.files),sub:`${fmtInt(D.messages)} respostas únicas`})}
    ${tile({icon:'clock',label:'Última leitura',value:NF2.format(D.scanSeconds)+' s',sub:'leitura incremental'})}
   </div>`;
-  h+=`<div class="g"><div class="c12">${card('Preços usados (US$ por milhão de tokens)',table('pr',[{k:'m',h:'Modelo',tx:1,f:v=>`<span class="tt">${esc(prettyModel(v))}</span><span class="ts">${esc(v)}</span>`},{k:'in',h:'Entrada',f:usd},{k:'out',h:'Saída',f:usd},{k:'cr',h:'Cache lido',f:usd},{k:'w5',h:'Cache 5 min',f:usd},{k:'w1',h:'Cache 1 h',f:usd},{k:'faixa',h:'Tarifa por faixa',f:v=>esc(v)},{k:'conf',h:'Conferência',f:sb}],
+  const K=[['out','Saída (resposta)','--s2'],['cr','Cache lido','--s1'],['w1','Cache gravado (1 h)','--s7'],['w5','Cache gravado (5 min)','--s4'],['in','Entrada nova','--s3']];
+  const ck=D.costByKind||{},tkc=Object.values(ck).reduce((a,b)=>a+b,0)||1;
+  const seg=K.map(([k,n,c])=>{const v=ck[k]||0,p=v/tkc;return v>0?`<div style="flex:${v};background:var(${c})" class="${c==='--s4'?'dk':''}"${tipA(`<b>${n}</b><br>${fmtC(v)} · ${fmtP(p)} do valor`)}>${p>=.07?Math.round(p*100)+'%':''}</div>`:''}).join('');
+  const leg=K.map(([k,n,c])=>`<div class="li"><i style="background:var(${c})"></i><span>${n}</span><b>${fmtC(ck[k]||0)}</b></div>`).join('');
+  h+=`<div class="g"><div class="c7">${card(days===1?'Equivalente por hora':'Equivalente por dia',chart('ch-daily-c','h-m',()=>dailyCostOpt(TS)),{tip:'No seu fuso. A linha tracejada é a média do período.'})}</div>
+   <div class="c5">${card('Por modelo',rankBars(D.byModel,{v:'cost',name:r=>prettyModel(r.key),fmt:fmtC,tip:r=>`<b>${esc(r.key)}</b><br>${fmtC(r.cost)} · ${fmtInt(r.msgs)} respostas`,max:8}))}</div></div>
+   <div class="g"><div class="c12">${card('Por tipo de token (em dinheiro)',`<div class="segbar">${seg}</div><div class="legend">${leg}</div>`,{tip:'Cada tipo de token tem um preço diferente: cache lido é barato por token, mas o volume faz dele um dos maiores itens.'})}</div></div>`;
+  h+=`<div class="g"><div class="c12">${card('Preços usados (US$ por milhão de tokens)',table('pr',[{k:'m',h:'Modelo',tx:1,f:v=>`<span class="tt">${esc(prettyModel(v))}</span><span class="ts">${esc(v)}</span>`},{k:'in',h:'Entrada',f:usdF},{k:'out',h:'Saída',f:usdF},{k:'cr',h:'Cache lido',f:usdF},{k:'w5',h:'Cache 5 min',f:usdF},{k:'w1',h:'Cache 1 h',f:usdF},{k:'faixa',h:'Tarifa por faixa',f:v=>esc(v)},{k:'conf',h:'Conferência',f:sb}],
     Object.entries(P).map(([m,p])=>({m,...p,faixa:T[m]?`acima de ${fmtN(T[m].above)}: ${T[m].mult}× em tudo`:'—',conf:sit(m)})),{limit:20}),
     {tip:esc(S.unit||'')+'<br><br>A coluna “Conferência” é calculada agora, com os dados desta máquina. Edite <code>pricing.json</code> e recarregue: os preços se aplicam a todo o histórico.'})}</div></div>`;
   h+=`<div class="g"><div class="c6">${card('Conferência sessão a sessão',table('cals',[{k:'model',h:'Modelo',tx:1,f:v=>esc(prettyModel(v))},{k:'amostras',h:'Sessões',f:fmtInt},{k:'erroMediano',h:'Erro mediano',f:v=>v==null?'—':fmtP(v)},{k:'erroP90',h:'Erro P90',f:v=>v==null?'—':fmtP(v)},{k:'metodo',h:'Método',l:1,f:v=>`<span class="muted small">${esc(v)}</span>`},{k:'situacao',h:'Situação',f:sb}],sits,{limit:20}),
@@ -777,34 +1053,38 @@ function calib(){
    <div class="c6">${card('Calculado × registrado (soma)',table('cal',[{k:'model',h:'Modelo',tx:1,f:v=>esc(prettyModel(v))},{k:'sessions',h:'Sessões',f:fmtInt},{k:'recorded',h:'Registrado',f:fmtC},{k:'computed',h:'Calculado',f:fmtC},{k:'diff',h:'Diferença',f:v=>Math.abs(v)>tolS?badge('b-warn','alert',fmtP(v)):badge('b-good','ok',fmtP(v))}],D.calibration.map(c=>({...c,diff:c.recorded?(c.computed-c.recorded)/c.recorded:0})),{limit:20}),
     {tip:`Soma do custo gravado pelo Claude Code por sessão × o cálculo do painel para as mesmas sessões. A diferença mistura erro de preço com sessão retomada ou bifurcada, por isso o alerta só aparece acima de ${NF0.format(tolS*100)}%. Para isolar o preço, use a conferência sessão a sessão.`})}</div></div>`;
   const notas=[];
+  if(FX)notas.push(`${ic('coin')}<span>Cotação: US$ 1 = R$ ${NF2.format(FX.rate)} · ${esc(FX.source)} · ${new Date(FX.at).toLocaleDateString('pt-BR')}${FX.stale?' <span class="badge b-warn">defasada: sem conexão, usando a última gravada</span>':''}</span>`);
+  else notas.push(`${ic('coin')}<span>Sem cotação do dólar: só US$.</span>`);
   if(I.arquivados)notas.push(`${ic('file')}<span><b>${fmtInt(I.arquivados)}</b> arquivos já não existem no disco (o Claude Code apaga transcritos antigos, ou vieram de outra máquina): o histórico deles foi <b>mantido</b> no cache e continua nas somas.</span>`);
   if(I.maquinas&&I.maquinas.length)notas.push(`${ic('folder')}<span>Histórico de outras máquinas (pastas.txt): ${I.maquinas.map(esc).join(', ')}. As somas juntam todas.</span>`);
   if(I.pastasAusentes&&I.pastasAusentes.length)notas.push(`${ic('alert')}<span class="bad">Pasta não encontrada em pastas.txt: ${I.pastasAusentes.map(esc).join(', ')}.</span>`);
-  if(D.env&&D.env.interfaces&&D.env.interfaces.length)notas.push(`${ic('wrench')}<span>Versão do Claude Code no último uso de cada interface (mínima ${esc(D.env.minima)}): <span class="vers">${versoes()}</span></span>`);
   notas.push(`${ic('info')}<span>Tudo é lido localmente; nada sai desta máquina. O painel mostra nomes de sessões e projetos: revise antes de compartilhar um print.</span>`);
   h+=`<div class="g"><div class="c12">${card('Sobre os dados',notas.map(n=>`<div class="note-line" style="margin-top:0;border:0;padding:6px 0">${n}</div>`).join(''))}</div></div>`;
   return h}
 
 /* ---------- eventos ---------- */
+function repaint(){render(false);if(DR)renderDrawer(false)}
 document.addEventListener('click',e=>{
   const t=e.target;
   const tb=t.closest('#tabs button');if(tb){if(tb.dataset.tab!==tab){tab=tb.dataset.tab;localStorage.mtab=tab;window.scrollTo(0,0);render(true)}return}
   const rb=t.closest('#range button');if(rb){const d=+rb.dataset.d;if(d!==days){days=d;localStorage.mrange=d;chrome();$('#main').classList.add('busy');load(true)}return}
-  const cb=t.closest('#cur button');if(cb&&!cb.disabled){cur=cb.dataset.c;localStorage.mcur=cur;render(false);if(DR)renderDrawer(false);return}
-  if(t.closest('#themeBtn')){const n=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=n;localStorage.mtheme=n;render(false);if(DR)renderDrawer(false);return}
+  const mb=t.closest('#met button');if(mb){if(mb.dataset.m!==metric){metric=mb.dataset.m;localStorage.mmetric=metric;tip.style.display='none';repaint()}return}
+  const cb=t.closest('#cur button');if(cb&&!cb.disabled){cur=cb.dataset.c;localStorage.mcur=cur;repaint();return}
+  if(t.closest('#themeBtn')){const n=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=n;localStorage.mtheme=n;repaint();return}
   if(t.closest('#setBtn')){$('#settings').hidden=!$('#settings').hidden;return}
   if(!$('#settings').hidden&&!t.closest('#settings'))$('#settings').hidden=true;
   if(t.closest('[data-close]')||t.id==='scrim'){closeDrawer();return}
   const th=t.closest('th[data-k]');if(th){const id=th.dataset.t,k=th.dataset.k,s=sortKey[id];sortKey[id]={k,d:s&&s.k===k?-s.d:-1};refreshTable(id);return}
-  const dm=t.closest('[data-dismiss]');if(dm){const d=dispensados();dm.dataset.dismiss.split('|').forEach(k=>{if(!d.includes(k))d.push(k)});localStorage.mvdisp=JSON.stringify(d.slice(-30));tip.style.display='none';render(false);return}
   const mo=t.closest('[data-more]');if(mo){const id=mo.dataset.more;expanded.has(id)?expanded.delete(id):expanded.add(id);refreshTable(id);return}
+  const dy=t.closest('[data-day]');if(dy){openDay(dy.dataset.day);return}
   const sr=t.closest('[data-sid]');if(sr){openSession(sr.dataset.sid);return}
 });
 document.addEventListener('input',e=>{const id=e.target.dataset&&e.target.dataset.filter;if(id){filt[id]=e.target.value;refreshTable(id)}});
+document.addEventListener('change',e=>{const id=e.target.id;if(id==='cmpA'||id==='cmpB'){if(id==='cmpA')cmpA=e.target.value;else cmpB=e.target.value;$('#cmpBox').innerHTML='<div class="empty">Carregando…</div>';loadCompare()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#settings').hidden)$('#settings').hidden=true;else closeDrawer()}});
 $('#seatIn').onchange=e=>{seat=Math.max(0,+e.target.value||0);localStorage.mseat=seat;render(false)};
-$('#limitIn').onchange=e=>{limit.cost=Math.max(0,+e.target.value||0);localStorage.mlimit=JSON.stringify(limit);render(false)};
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change',e=>{if(!localStorage.mtheme){document.documentElement.dataset.theme=e.matches?'dark':'light';render(false)}});
+$('#limitIn').onchange=e=>{limit.tok=Math.max(0,+e.target.value||0)*1e6;localStorage.mlimitTok=JSON.stringify(limit);render(false)};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',e=>{if(!localStorage.mtheme){document.documentElement.dataset.theme=e.matches?'dark':'light';repaint()}});
 
 /* dica flutuante (mouse e teclado) */
 const tip=$('#tip');
