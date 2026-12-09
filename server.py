@@ -10,6 +10,8 @@ from urllib.parse import parse_qs, urlparse
 import socket
 import urllib.request
 
+import atualizador
+
 # Como .exe (PyInstaller), o script roda de uma pasta temporária que some ao fechar: os dados do usuário
 # (cache, pricing.json editável, pastas.txt) ficam ao lado do .exe (HERE) e só os recursos embutidos
 # (index.html e o pricing.json de origem) vêm do pacote (RES).
@@ -26,11 +28,41 @@ CHARS_PER_TOKEN = 3.6  # estimativa para tamanho de tool_result (JSON/pt-BR)
 IMAGE_TOK = 1500       # imagem cujo tamanho não dá para ler do cabeçalho
 
 PRICING_PATH = os.path.join(HERE, "pricing.json")
-if FROZEN and not os.path.exists(PRICING_PATH):
-    # primeira execução do .exe: deixa uma cópia editável ao lado dele
+
+
+def _copia_pricing():
+    """Como .exe, deixa ao lado dele uma cópia editável do pricing.json embutido. Numa versão nova (atualização), a
+    cópia é trocada pela tabela nova só se a pessoa não a editou: .cache/pricing.origem guarda o hash da cópia que
+    o programa deixou. Cópia editada fica como está."""
+    import shutil
+    origem = os.path.join(RES, "pricing.json")
+    marca = os.path.join(HERE, ".cache", "pricing.origem")
+    def sha(p):
+        with open(p, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    h_origem = sha(origem)
     try:
-        import shutil
-        shutil.copyfile(os.path.join(RES, "pricing.json"), PRICING_PATH)
+        with open(marca, encoding="utf-8") as fh:
+            h_marca = fh.read().strip()
+    except OSError:
+        h_marca = None
+    if os.path.exists(PRICING_PATH):
+        h_local = sha(PRICING_PATH)
+        if h_local == h_origem:
+            if h_marca == h_origem:
+                return PRICING_PATH
+        elif h_local != h_marca:
+            return PRICING_PATH  # editada (ou de antes da marca): não mexe
+    shutil.copyfile(origem, PRICING_PATH)
+    os.makedirs(os.path.dirname(marca), exist_ok=True)
+    with open(marca, "w", encoding="utf-8") as fh:
+        fh.write(h_origem)
+    return PRICING_PATH
+
+
+if FROZEN:
+    try:
+        PRICING_PATH = _copia_pricing()
     except OSError:
         PRICING_PATH = os.path.join(RES, "pricing.json")
 with open(PRICING_PATH, encoding="utf-8") as fh:
@@ -1575,9 +1607,18 @@ def inteiro(q, nome, padrao, minimo, maximo):
     return v
 
 
+ULTIMO_PEDIDO = time.time()  # o app sem janela própria (no navegador) fecha sozinho quando o painel some
+AO_MOSTRAR = None            # o app registra como trazer a janela para a frente (POST /api/mostrar)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def setup(self):
+        global ULTIMO_PEDIDO
+        ULTIMO_PEDIDO = time.time()
+        super().setup()
 
     def _send(self, code, body, ctype):
         self.send_response(code)
@@ -1629,7 +1670,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(dia_detalhe(dia, frm)).encode(), "application/json")
             if u.path == "/api/pricing":
                 return self._send(200, json.dumps(PRICING).encode(), "application/json")
-            if u.path == "/favicon.ico":
+            if u.path == "/api/atualizacao":
+                # verificar=1: consulta o GitHub só na primeira vez (abertura do app); verificar=forcar: sempre (botão)
+                v = q.get("verificar", [""])[0]
+                at = atualizador.ATUALIZADOR
+                est = at.verificar(forcar=v == "forcar") if v else at.publico()
+                return self._send(200, json.dumps(est).encode(), "application/json")
+            if u.path in ("/favicon.ico", "/api/ping"):
                 self.send_response(204)
                 self.end_headers()
                 return
@@ -1647,10 +1694,29 @@ class Handler(BaseHTTPRequestHandler):
                 return
         except ParametroInvalido as e:
             return self._send(400, str(e).encode("utf-8"), "text/plain; charset=utf-8")
-        except Exception:  # o detalhe (caminhos da máquina) fica no console, não na resposta
+        except Exception:  # o detalhe (caminhos da máquina) fica no console/log, não na resposta
             import traceback
             traceback.print_exc()
-            return self._send(500, b"erro interno; veja a janela do monitor", "text/plain; charset=utf-8")
+            return self._send(500, "erro interno; o detalhe ficou no log do monitor".encode(), "text/plain; charset=utf-8")
+        self._send(404, b"not found", "text/plain")
+
+    def do_POST(self):
+        """Ações. Além de Host/Origin, exigem o cabeçalho X-Monitor: um site qualquer não manda cabeçalho próprio
+        para outra origem sem uma pré-verificação (CORS) que este servidor não responde."""
+        if not self._origem_ok() or self.headers.get("X-Monitor") != "1":
+            return self._send(403, b"host ou origem nao permitidos", "text/plain; charset=utf-8")
+        u = urlparse(self.path)
+        if u.path == "/api/atualizacao":
+            return self._send(200, json.dumps(atualizador.ATUALIZADOR.instalar()).encode(), "application/json")
+        if u.path == "/api/mostrar":
+            try:
+                if AO_MOSTRAR:
+                    AO_MOSTRAR()
+            except Exception as e:
+                print(f"ATENÇÃO: não foi possível trazer a janela para a frente ({e!r}).", flush=True)
+            self.send_response(204)
+            self.end_headers()
+            return
         self._send(404, b"not found", "text/plain")
 
 
@@ -1666,6 +1732,29 @@ class ServidorExclusivo(ThreadingHTTPServer):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+
+def primeira_leitura():
+    t0 = time.time()
+    try:
+        STORE.scan(force=True)
+    finally:
+        READY.set()
+    info = STORE.info()
+    print(f"{len(STORE.files)} arquivos em {time.time()-t0:.1f}s", flush=True)
+    if info["arquivados"]:
+        print(f"{info['arquivados']} arquivos do cache não existem mais no disco; o histórico deles foi mantido.", flush=True)
+    for rot in info["pastasAusentes"]:
+        print(f"ATENÇÃO: a pasta '{rot}' de pastas.txt não foi encontrada.", flush=True)
+    for m in sorted({modelo_base(r["model"]) for r in STORE.snapshot()[0] if not price_for(r["model"])[1]}):
+        print(f"ATENÇÃO: modelo sem preço em pricing.json: {m} (o custo dele fica de fora dos totais).", flush=True)
+
+
+def iniciar_leitura():
+    """Primeira leitura do histórico e cotação do dólar, em segundo plano: o painel abre na hora e mostra o progresso."""
+    print(f"Lendo {PROJECTS} ... a primeira leitura pode levar de alguns segundos a ~1 min; o painel mostra o progresso.", flush=True)
+    threading.Thread(target=primeira_leitura, daemon=True, name="primeira-leitura").start()
+    get_fx()
 
 
 def painel_aberto(port):
@@ -1696,25 +1785,7 @@ def main():
             print("Outro programa está usando a porta. Use outra:  iniciar.bat --port 8766", flush=True)
         sys.exit(1)
     print("Monitor em", url, "(só local; Ctrl+C para sair)", flush=True)
-    print(f"Lendo {PROJECTS} ... a primeira leitura pode levar de alguns segundos a ~1 min; o painel mostra o progresso.", flush=True)
-
-    def primeira_leitura():
-        t0 = time.time()
-        try:
-            STORE.scan(force=True)
-        finally:
-            READY.set()
-        info = STORE.info()
-        print(f"{len(STORE.files)} arquivos em {time.time()-t0:.1f}s", flush=True)
-        if info["arquivados"]:
-            print(f"{info['arquivados']} arquivos do cache não existem mais no disco; o histórico deles foi mantido.", flush=True)
-        for rot in info["pastasAusentes"]:
-            print(f"ATENÇÃO: a pasta '{rot}' de pastas.txt não foi encontrada.", flush=True)
-        for m in sorted({modelo_base(r["model"]) for r in STORE.snapshot()[0] if not price_for(r["model"])[1]}):
-            print(f"ATENÇÃO: modelo sem preço em pricing.json: {m} (o custo dele fica de fora dos totais).", flush=True)
-
-    threading.Thread(target=primeira_leitura, daemon=True).start()
-    get_fx()  # a cotação começa a ser buscada já, em segundo plano
+    iniciar_leitura()
     if not a.no_browser:
         webbrowser.open(url)
     try:

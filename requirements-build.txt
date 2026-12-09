@@ -1,0 +1,4 @@
+# Só para gerar o executável (build.py) ou rodar o app com janela (python app.py).
+# O painel pelo navegador (python server.py / iniciar.bat) não precisa de nada além do Python.
+pyinstaller==6.22.3
+pywebview==6.2.1

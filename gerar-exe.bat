@@ -1,5 +1,7 @@
 @echo off
-rem Gera dist\monitor-tokens.exe e dist\statusline-captura.exe (precisa de Python 3 e do PyInstaller).
+rem Gera dist\monitor-tokens.exe (o app) e dist\statusline-captura.exe. Precisa de Python 3.
+rem Uso: gerar-exe.bat [versao]    sem versao, o app sai como "dev" e nao se atualiza sozinho.
+rem As releases publicadas no GitHub ganham o executavel pelo CI; este arquivo e para testar localmente.
 chcp 65001 >nul
 cd /d "%~dp0"
 
@@ -11,15 +13,7 @@ if not defined PY (
   pause
   exit /b 1
 )
-%PY% -m PyInstaller --version >nul 2>nul || %PY% -m pip install pyinstaller || (pause & exit /b 1)
+%PY% -m pip install -q -r requirements-build.txt || (pause & exit /b 1)
 
-%PY% -m PyInstaller --noconfirm --clean --onefile --name monitor-tokens ^
-  --add-data "%~dp0index.html;." --add-data "%~dp0pricing.json;." --add-data "%~dp0vendor;vendor" ^
-  --workpath build --specpath build --distpath dist "%~dp0server.py" || (pause & exit /b 1)
-%PY% -m PyInstaller --noconfirm --onefile --name statusline-captura ^
-  --workpath build --specpath build --distpath dist "%~dp0statusline-captura.py" || (pause & exit /b 1)
-
-copy /y README.md dist\ >nul
-if not exist dist\pastas.txt copy /y pastas.txt dist\ >nul
-echo.
-echo Pronto: dist\monitor-tokens.exe  e  dist\statusline-captura.exe
+if "%~1"=="" (%PY% build.py) else (%PY% build.py --versao "%~1")
+if errorlevel 1 (pause & exit /b 1)

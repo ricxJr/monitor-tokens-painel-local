@@ -276,6 +276,25 @@ tr.click:hover td{background:var(--hover)}
 .why{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--acc-soft);color:var(--t1);font-size:14.5px;line-height:1.55}
 .why b{font-weight:650}
 .dot-s{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:baseline}
+
+/* versão e atualização */
+.ver{display:inline-flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+.ver .ok{display:inline-flex;align-items:center;gap:4px;color:var(--good-t)}
+.ver .ok svg,.ver .no svg{width:15px;height:15px}
+.ver .no{display:inline-flex;align-items:center;gap:4px;color:var(--t2);cursor:help}
+.lnk{border:0;background:none;padding:0;color:var(--acc-t);font-weight:600;cursor:pointer;font-size:inherit}
+.lnk:hover{text-decoration:underline}
+.lnk:disabled{color:var(--t3);cursor:default;text-decoration:none}
+.upd{margin:8px 28px 0;display:flex;gap:12px 16px;align-items:center;flex-wrap:wrap;padding:13px 16px;border-radius:14px;background:var(--acc-soft);font-size:14.5px}
+.upd[hidden]{display:none}
+.upd > svg{color:var(--acc-t)}
+.upd .bd{flex:1;min-width:240px}
+.upd .bd a{color:var(--acc-t);font-weight:600}
+.upd .meter{margin-top:9px;max-width:420px;background:var(--surface)}
+.upd.bad{background:var(--bad-bg)}.upd.bad > svg{color:var(--bad-t)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.pri:hover{background:var(--acc-t);border-color:var(--acc-t)}
+@media (max-width:1199px),(orientation:portrait){.upd{margin:8px 20px 0}}
 </style>
 </head>
 <body>
@@ -283,7 +302,7 @@ tr.click:hover td{background:var(--hover)}
   <aside id="side">
     <div class="brand"><div class="logo" id="logo"></div><div><b>Monitor de tokens</b><span>Claude Code · local</span></div></div>
     <nav id="tabs" aria-label="Telas"></nav>
-    <div class="side-foot"><span id="status" class="live"><i class="dot load"></i>carregando…</span></div>
+    <div class="side-foot"><span id="status" class="live"><i class="dot load"></i>carregando…</span><span id="ver" class="ver"></span></div>
   </aside>
   <div id="body">
     <header id="top">
@@ -301,6 +320,7 @@ tr.click:hover td{background:var(--hover)}
         </div>
       </div>
     </header>
+    <div id="upd" class="upd" role="status" aria-live="polite" hidden></div>
     <main id="main"><div class="card loading"><h2>Carregando…</h2><p class="muted">Buscando os dados do servidor local.</p></div></main>
   </div>
 </div>
@@ -1110,6 +1130,8 @@ document.addEventListener('click',e=>{
   if(t.closest('#themeBtn')){const n=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=n;localStorage.mtheme=n;repaint();return}
   if(t.closest('#setBtn')){$('#settings').hidden=!$('#settings').hidden;return}
   if(!$('#settings').hidden&&!t.closest('#settings'))$('#settings').hidden=true;
+  if(t.closest('#verBtn')){updCheck(true);return}
+  if(t.closest('#updBtn')){updInstall();return}
   if(t.closest('[data-close]')||t.id==='scrim'){closeDrawer();return}
   const th=t.closest('th[data-k]');if(th){const id=th.dataset.t,k=th.dataset.k,s=sortKey[id];sortKey[id]={k,d:s&&s.k===k?-s.d:-1};refreshTable(id);return}
   const mo=t.closest('[data-more]');if(mo){const id=mo.dataset.more;expanded.has(id)?expanded.delete(id):expanded.add(id);refreshTable(id);return}
@@ -1131,7 +1153,59 @@ document.addEventListener('focusin',e=>{const t=e.target.closest&&e.target.close
 document.addEventListener('focusout',()=>tip.style.display='none');
 addEventListener('scroll',()=>tip.style.display='none',{passive:true});
 
-chrome();load(true);setInterval(poll,10000);
+/* ---------- versão e atualização ----------
+   O servidor consulta a última release no GitHub quando o app abre (uma vez) e quando a pessoa clica em
+   "Verificar atualização"; o intervalo de 10 s do painel não consulta nada. Há atualização quando a release tem
+   versão diferente desta e já traz o executável (o CI leva alguns minutos para anexá-lo). */
+let UPD=null,updNote='',updNoteT=0,updPoll=0;
+const OCUPADO=['baixando','instalando','reiniciando'];
+async function updFetch(q,post){
+  const r=await fetch('/api/atualizacao'+(q||''),post?{method:'POST',headers:{'X-Monitor':'1'}}:undefined);
+  if(!r.ok)throw new Error(await r.text());return r.json()}
+function updRender(){
+  const U=UPD,b=$('#upd');
+  if(!U){$('#ver').innerHTML='';b.hidden=true;return}
+  let v=`<span>${U.atual==='dev'?'versão de desenvolvimento':'versão '+esc(U.atual)}</span>`;
+  if(U.verificavel){
+    const ver=U.fase==='verificando';
+    v+=`<button class="lnk" id="verBtn"${ver||OCUPADO.includes(U.fase)?' disabled':''}>${ver?'verificando…':'Verificar atualização'}</button>${updNote}`}
+  $('#ver').innerHTML=v;
+  const nova=esc(U.ultima||''),mudou=U.url?` <a href="${esc(U.url)}" target="_blank" rel="noopener">O que mudou</a>`:'';
+  let f='',bad=false;
+  if(U.fase==='baixando'){const [d,t]=U.progresso||[0,0],p=t?d/t:0;
+    f=`${ic('download')}<div class="bd"><b>Baixando a versão ${nova}…</b> ${t?Math.round(p*100)+'%':''}<div class="meter"><i style="width:${Math.max(2,p*100)}%"></i></div></div>`}
+  else if(U.fase==='instalando')f=`${ic('download')}<div class="bd"><b>Instalando a versão ${nova}…</b></div>`;
+  else if(U.fase==='reiniciando')f=`${ic('redo')}<div class="bd"><b>Versão ${nova} instalada.</b> O monitor vai fechar e abrir de novo sozinho.</div>`;
+  else if(U.disponivel&&U.trocavel){bad=U.fase==='falhou';
+    f=bad?`${ic('alert')}<div class="bd"><b>A atualização para a ${nova} não deu certo:</b> ${esc(U.erro||'erro desconhecido')}.</div><button class="btn sm pri" id="updBtn">${ic('redo')}<span>Tentar de novo</span></button>`
+      :`${ic('spark')}<div class="bd"><b>Nova versão ${nova} disponível.</b> Você está na ${esc(U.atual)}.${mudou}</div><button class="btn sm pri" id="updBtn">${ic('download')}<span>Atualizar agora</span></button>`}
+  else if(U.disponivel)f=`${ic('spark')}<div class="bd"><b>Nova versão ${nova} publicada.</b> Rodando pelo Python, atualize pelo Git.${mudou}</div>`;
+  b.classList.toggle('bad',bad);b.innerHTML=f;b.hidden=!f}
+async function updCheck(forcar){
+  if(forcar&&UPD){UPD={...UPD,fase:'verificando'};updNote='';updRender()}
+  try{UPD=await updFetch('?verificar='+(forcar?'forcar':'1'))}
+  catch(e){if(UPD)UPD={...UPD,fase:'ocioso',erro:e.message}}
+  if(forcar&&UPD){
+    updNote=UPD.erro?`<span class="no"${tipA('Não foi possível verificar: '+esc(UPD.erro)+'.')}>${ic('alert')}sem resposta</span>`
+      :UPD.pendente?`<span class="no"${tipA(`A versão <b>${esc(UPD.ultima)}</b> foi publicada e o executável dela ainda está sendo gerado. Tente de novo em alguns minutos.`)}>${ic('clock')}${esc(UPD.ultima)} em preparo</span>`
+      :UPD.disponivel?'':`<span class="ok">${ic('ok')}em dia</span>`;
+    clearTimeout(updNoteT);updNoteT=setTimeout(()=>{updNote='';updRender()},12000)}
+  updRender();updWatch()}
+async function updInstall(){
+  try{UPD=await updFetch('',true)}catch(e){UPD={...UPD,fase:'falhou',erro:e.message}}
+  updRender();updWatch()}
+// acompanha o download até a troca; em "reiniciando" a janela fecha sozinha (e o servidor para de responder)
+function updWatch(){
+  clearTimeout(updPoll);
+  if(!UPD||!OCUPADO.includes(UPD.fase))return;
+  updPoll=setTimeout(async()=>{
+    try{UPD=await updFetch()}catch(e){if(UPD.fase==='reiniciando')return}
+    updRender();updWatch()},UPD.fase==='baixando'?400:800)}
+// sem janela própria (no navegador), o monitor fecha sozinho quando o painel some; com a aba escondida o painel
+// não pede dados, então avisa de minuto em minuto que continua aberto
+setInterval(()=>{if(document.hidden)fetch('/api/ping').catch(()=>{})},60000);
+
+chrome();load(true);setInterval(poll,10000);updCheck(false);
 </script>
 </body>
 </html>

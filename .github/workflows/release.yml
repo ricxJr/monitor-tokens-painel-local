@@ -1,0 +1,58 @@
+# Ao publicar uma release (tag vX.Y.Z), gera o executável com essa versão, confere e anexa à release.
+# O app instalado procura a última release ao abrir e oferece a atualização assim que o monitor-tokens.exe aparece
+# nela. Para refazer o executável de uma release que já existe: Actions > "Executável da release" > Run workflow.
+name: Executável da release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release que recebe o executável (ex.: v0.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Dependências
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Gerar os executáveis
+        run: python build.py --versao "$env:TAG"
+
+      - name: Conferir o executável
+        # GUI sem console: roda o autoteste e lê o log que ele grava ao lado do .exe
+        run: |
+          $p = Start-Process -FilePath dist\monitor-tokens.exe -ArgumentList '--autoteste', $env:TAG -Wait -PassThru
+          Get-Content dist\.cache\monitor-tokens.log -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "autoteste falhou (código $($p.ExitCode))" }
+
+      - name: Anexar à release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # o monitor-tokens.exe vai por último: quando o app o enxerga, o statusline-captura.exe já está lá
+        run: |
+          gh release upload "$env:TAG" dist\statusline-captura.exe --clobber
+          gh release upload "$env:TAG" dist\monitor-tokens.exe --clobber
