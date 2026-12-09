@@ -33,10 +33,10 @@ A aba **Skills e agentes** compara tokens por resposta sob skill × sem skill, p
 ### A tela
 
 - **Oito telas**, no menu lateral (monitor deitado/paisagem) ou nas abas do topo (monitor em pé/vertical ou janela estreita): Visão geral, Dias, Skills e agentes, Desperdício, Contexto, Sessões, Ferramentas, US$ e dados.
-- **No topo**: período (24 h, 7, 30, 90 dias, tudo), moeda (US$ ou R$ pela PTAX), Exportar, Ajustes (assento e cota do bloco) e tema claro/escuro. As escolhas ficam salvas no navegador.
+- **No topo**: período (24 h, 7, 30, 90 dias, tudo; 7, 30 e 90 dias são dias inteiros do calendário contando hoje, e 24 h são as últimas 24 horas), moeda (US$ ou R$ pela PTAX), Exportar, Ajustes (assento e cota do bloco) e tema claro/escuro. As escolhas ficam salvas no navegador.
 - **Explicações** ficam no ícone ⓘ ao lado de cada título: passe o mouse (ou use Tab) para ler.
 - **Sessões**: clique numa linha (em qualquer tela) para abrir o detalhe com a curva de contexto. `Esc` fecha.
-- A tela se atualiza sozinha a cada 10 s, mas só redesenha quando você não está mexendo nela.
+- A tela se atualiza sozinha a cada 10 s, mas só redesenha quando você não está mexendo nela. Com a aba do navegador escondida ela não pede nada ao servidor, e atualiza ao voltar.
 
 ## Como usar
 
@@ -111,7 +111,7 @@ Dois campos em **Ajustes** (botão ao lado de Exportar) são opcionais e vêm va
 
 ## Enviar o resumo
 
-Clique em "Exportar" (no topo), escolhendo antes o período (padrão 30 dias). Baixa um arquivo `monitor-tokens-resumo-AAAA-MM-DD-30d.json` **anonimizado**: só números, sem títulos de sessão, projetos, caminhos, ids, conteúdo de mensagens, nomes de skill, de hook e de servidor MCP (os MCP saem como "MCP #1, #2…"). As datas são arredondadas para o dia (UTC), sem horário, inclusive o momento da exportação; a lista por dia leva a data de cada dia. Subagentes personalizados saem como "(personalizado #n)". Ficam nomes de modelo, de ferramenta nativa e de subagente nativo. Revise o arquivo antes de enviar a quem pediu.
+Clique em "Exportar" (no topo), escolhendo antes o período (padrão 30 dias). Baixa um arquivo `monitor-tokens-resumo-AAAA-MM-DD-30d.json` **anonimizado**: só números, sem títulos de sessão, projetos, caminhos, ids, conteúdo de mensagens, nomes de skill, de hook e de servidor MCP (os MCP saem como "MCP #1, #2…"). Datas saem só como dia (`AAAA-MM-DD`, no fuso desta máquina), sem horário, inclusive o momento da exportação. Subagentes personalizados saem como "(personalizado #n)". Leva só o período escolhido: ficam de fora o bloco de 5 h em andamento, as sessões paradas e os valores em dinheiro da conferência de preço, que somam o histórico todo. Ficam nomes de modelo, de ferramenta nativa e de subagente nativo. Revise o arquivo antes de enviar a quem pediu.
 
 ## Privacidade
 

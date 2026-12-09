@@ -4,7 +4,7 @@
 Só biblioteca padrão. Nada sai da máquina. Uso:  python server.py [--port 8765] [--no-browser]
 """
 import argparse, base64, bisect, collections, functools, glob, hashlib, json, math, os, re, statistics, struct, sys, threading, time, webbrowser
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import socket
@@ -104,7 +104,28 @@ def parse_ts(s):
 
 
 def new_state():
-    return {"size": 0, "off": 0, "recs": {}, "res": {}, "title": None, "cost": None, "cwd": None, "inj": [], "comp": []}
+    return {"size": 0, "off": 0, "recs": {}, "res": {}, "title": None, "ctitle": None, "cost": None, "cwd": None,
+            "inj": [], "comp": []}
+
+
+CUSTOM_TITLE = b'{"type":"custom-title"'
+
+
+def titulo_personalizado(path, ate):
+    """Último título dado pela pessoa à sessão (linha custom-title) nos primeiros `ate` bytes do arquivo.
+    Serve para arquivos já lidos por uma versão que não guardava esse título: procura só essas linhas."""
+    with open(path, "rb") as fh:
+        dados = fh.read(ate)
+    i = dados.rfind(CUSTOM_TITLE)
+    while i > 0 and dados[i - 1:i] != b"\n":
+        i = dados.rfind(CUSTOM_TITLE, 0, i)
+    if i < 0:
+        return None
+    fim = dados.find(b"\n", i)
+    try:
+        return json.loads(dados[i:fim if fim >= 0 else None]).get("customTitle") or None
+    except ValueError:
+        return None
 
 
 def longo(path):
@@ -325,6 +346,12 @@ def ingest_line(st, line):
                 return
             if not st["cost"] or o.get("totalCostUSD", 0) >= st["cost"]["total"]:
                 st["cost"] = {"total": o.get("totalCostUSD", 0), "models": o.get("modelUsage") or {}}
+        elif line.startswith(CUSTOM_TITLE):
+            # título dado pela pessoa (sessão renomeada): vale mais que o gerado; vazio volta ao gerado
+            try:
+                st["ctitle"] = json.loads(line).get("customTitle") or None
+            except Exception:
+                pass
         elif line.startswith(b'{"type":"ai-title"'):
             try:
                 t = json.loads(line).get("aiTitle")
@@ -394,6 +421,7 @@ class Store:
         self.dirty = False      # há leitura ainda não gravada no cache.json
         self.saved_at = 0.0
         self.pastas_ausentes = []
+        self.avisados = set()   # arquivos que não abriram (o aviso sai uma vez só)
         self._load()
 
     def _load(self):
@@ -455,21 +483,43 @@ class Store:
                 st = self.files.get(key)
                 if st and st.pop("gone", None):
                     changed = True
+                if st and "ctitle" not in st:
+                    # cache de versão anterior, que não guardava o título personalizado: busca única só dele
+                    try:
+                        st["ctitle"] = titulo_personalizado(path, st["off"])
+                        changed = True
+                    except OSError:
+                        pass
                 if st and st["size"] == size:
                     continue
                 if not st or size < st["off"]:
                     st = new_state()
                     self.files[key] = st
-                with open(path, "rb") as fh:
-                    fh.seek(st["off"])
-                    pos = st["off"]
-                    for line in fh:
-                        if not line.endswith(b"\n"):
-                            break
-                        pos += len(line)
-                        ingest_line(st, line)
-                st["off"], st["size"] = pos, size
-                changed = True
+                # Um arquivo que não abre agora (sem permissão, travado pelo antivírus, só na nuvem, apagado entre a
+                # listagem e a leitura) ou uma linha de formato inesperado não podem parar a leitura dos outros: antes,
+                # a exceção virava erro 500 em toda requisição e os arquivos seguintes nunca eram lidos.
+                pos, ok = st["off"], True
+                try:
+                    with open(path, "rb") as fh:
+                        fh.seek(pos)
+                        for line in fh:
+                            if not line.endswith(b"\n"):
+                                break
+                            pos += len(line)
+                            try:
+                                ingest_line(st, line)
+                            except Exception:
+                                pass  # linha com estrutura inesperada: pula só ela
+                except OSError as e:
+                    ok = False
+                    if key not in self.avisados:
+                        self.avisados.add(key)
+                        print(f"ATENÇÃO: não foi possível ler {path} ({e.__class__.__name__}); tento de novo depois.", flush=True)
+                # parcial: guarda até onde leu e força nova tentativa (tamanho -1 nunca bate com o do disco);
+                # um arquivo que segue ilegível sem ler nada não conta como mudança (não invalida o cache da API)
+                if ok or pos != st["off"]:
+                    changed = True
+                st["off"], st["size"] = pos, size if ok else -1
             # arquivo que sumiu do disco (o Claude Code apaga transcritos antigos; o histórico pode ter vindo de
             # outra máquina) NÃO é apagado do cache: fica marcado como arquivado e continua nas somas.
             for k, st in self.files.items():
@@ -497,7 +547,7 @@ class Store:
         feito dentro de um arquivo. Os extras voltam junto (antes ficavam num atributo que outra requisição
         simultânea podia trocar entre a leitura e o uso)."""
         with self.lock:
-            recs, res, titles, costs, cwds = {}, {}, {}, {}, {}
+            recs, res, titles, costs, cwds, ctitles = {}, {}, {}, {}, {}, {}
             inj, comp = set(), set()
             for key, st in self.files.items():
                 for mid, r in st["recs"].items():
@@ -515,11 +565,14 @@ class Store:
                 sid = sid_da_chave(key)
                 if st["title"]:
                     titles[sid] = st["title"]
+                if st.get("ctitle"):
+                    ctitles[sid] = st["ctitle"]
                 if st["cost"]:
                     if sid not in costs or st["cost"]["total"] >= costs[sid]["total"]:
                         costs[sid] = st["cost"]
                 if st["cwd"]:
                     cwds.setdefault(sid, st["cwd"])
+            titles.update(ctitles)  # o título que a pessoa deu à sessão vale mais que o gerado
             # sem ordenar: as somas não dependem da ordem, e ordenar tuplas com sessionId ausente (None)
             # junto de texto podia quebrar com TypeError
             return list(recs.values()), res, titles, costs, cwds, len(self.files), list(inj), list(comp)
@@ -564,6 +617,23 @@ def norm_server(s):
     if not s:
         return None
     return re.sub(r"^(claude\.ai |plugin:[^:]+:)", "", s).lower().replace(" ", "-")
+
+
+def nome_skill(recs):
+    """Função que leva o nome de uma skill chamada (ferramenta Skill, às vezes "plugin:x") ao nome com que o Claude
+    Code marca as respostas feitas sob ela (às vezes só "x"). Sem isso a mesma skill virava duas linhas: uma com as
+    respostas e 0 invocações, outra com as invocações e 0 respostas. Só junta quando o nome curto é inequívoco."""
+    marcadas = {r["sk"] for r in recs if r["sk"]}
+    curtos = collections.defaultdict(set)
+    for k in marcadas:
+        curtos[k.split(":")[-1]].add(k)
+
+    def canon(k):
+        if not k or k in marcadas:
+            return k
+        c = curtos.get(k.split(":")[-1])
+        return next(iter(c)) if c and len(c) == 1 else k
+    return canon
 
 
 def build_threads(recs):
@@ -642,8 +712,6 @@ _FX = {"t": 0, "v": None}
 
 def _fetch_ptax():
     """Última PTAX (venda) publicada pelo BCB. Hoje costuma estar vazia até ~13h: volta até 10 dias."""
-    import urllib.request
-    from datetime import timedelta
     day = datetime.now()
     for _ in range(11):
         url = ("https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoDolarDia(dataCotacao=@dataCotacao)"
@@ -775,7 +843,7 @@ def calibracao_sessoes(costs, rec_by_sid_model, comp_by_sid_model):
     return out
 
 
-def aggregate(frm=0, to=None):
+def aggregate(frm=0, to=None, blocos_periodo=False):
     recs, res, titles, costs, cwds, nfiles, inj, comp = STORE.snapshot()
     to = to or int(time.time() * 1000) + 1
     all_sorted = sorted(recs, key=lambda r: r["ts"])
@@ -907,6 +975,7 @@ def aggregate(frm=0, to=None):
     relidos = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "rel": 0.0, "cost": 0.0, "label": ""})
     skill_calls, agent_calls = collections.Counter(), collections.Counter()
     threads = build_threads(recs)
+    canon_sk = nome_skill(recs)
     # só as conversas com alguma resposta a partir do início do período entram nas contas por período; as
     # segmentações (compactações) saem uma vez só para todas as contas abaixo
     no_periodo = {k: msgs for k, msgs in threads.items() if msgs[-1]["ts"] >= frm}
@@ -941,8 +1010,8 @@ def aggregate(frm=0, to=None):
                     t = tools[key]
                     t["calls"] += 1
                     if name == "Skill" and extra:
-                        skill_calls[extra] += 1
-                        skill_sess[sid].add(extra)
+                        skill_calls[canon_sk(extra)] += 1
+                        skill_sess[sid].add(canon_sk(extra))
                     if name in ("Agent", "Task") and extra:
                         agent_calls[extra] += 1
                     rr = res.get(tid)
@@ -1217,7 +1286,7 @@ def aggregate(frm=0, to=None):
     cache_den = tot["cr"] + tot["i"] + tot["w5"] + tot["w1"]
     dias_rows = [{**{k: v for k, v in d.items() if k != "sess"}, "dia": dia, "sess": len(d["sess"])}
                  for dia, d in sorted(dias.items()) if dia != "?"]
-    return {
+    out = {
         "generatedAt": now, "range": [frm, to], "files": nfiles, "messages": len(recs), "scanSeconds": STORE.scan_seconds,
         "unknownModels": unknown_models, "semPreco": sorted(sem_preco.values(), key=lambda x: -x["registradoUSD"]),
         "calTolerancia": CAL_TOLERANCIA, "calTolerSoma": CAL_TOLER_SOMA, "charsPerToken": CHARS_PER_TOKEN,
@@ -1237,6 +1306,9 @@ def aggregate(frm=0, to=None):
         "fx": get_fx(), "rateLimits": rate_limits(),
         "dados": STORE.info(),
     }
+    if blocos_periodo:  # exportação: todos os blocos que começaram dentro do período (o painel só usa os recentes)
+        out["blocksPeriodo"] = [dict(b) for b in blocks if frm <= b["first"] < to]
+    return out
 
 
 _RESP = collections.OrderedDict()   # chave -> corpo JSON pronto do /api/data
@@ -1290,11 +1362,14 @@ def session_detail(sid):
     return {"id": sid, "title": titles.get(sid) or sid[:8], "project": project_label(cwds.get(sid)), "turns": turns, "mainTurns": len(main)}
 
 
-def dia_detalhe(dia):
+def dia_detalhe(dia, frm=0):
     """Tudo o que explica um dia: origem (sem skill / sob skill / subagente), skills, sessões, projetos, horas,
-    ferramentas, regravações de cache e respostas com contexto acima de 400 mil. Calculado na hora, só para o dia pedido."""
+    ferramentas, regravações de cache e respostas com contexto acima de 400 mil. Calculado na hora, só para o dia pedido.
+    `frm` é o início do período do painel: o 1º dia de "24 h" é parcial, e o detalhe tem de bater com a linha dele."""
     recs, res, titles, costs, cwds, _, inj, comp = STORE.snapshot()
-    sel = sorted((r for r in recs if dia_local(r["ts"]) == dia), key=lambda r: r["ts"])
+    no_dia = lambda ts: ts >= frm and dia_local(ts) == dia
+    sel = sorted((r for r in recs if no_dia(r["ts"])), key=lambda r: r["ts"])
+    canon_sk = nome_skill(recs)
     d = novo_dia()
     horas = [[0, 0] for _ in range(24)]
     sess = {}
@@ -1330,8 +1405,8 @@ def dia_detalhe(dia):
         for t in r["tools"]:
             nm = t[1]
             if nm == "Skill" and t[2]:
-                skill_calls[t[2]] += 1
-                s["skills"].add(t[2])
+                skill_calls[canon_sk(t[2])] += 1
+                s["skills"].add(canon_sk(t[2]))
             fam, tname = tool_group(nm)
             f = ferr[(fam, tname)]
             f["calls"] += 1
@@ -1344,10 +1419,10 @@ def dia_detalhe(dia):
     for msgs in build_threads(r for r in recs if r["sid"] in sids).values():
         for j in range(1, len(msgs)):
             r = msgs[j]
-            if dia_local(r["ts"]) == dia and regravou(r):
+            if no_dia(r["ts"]) and regravou(r):
                 d["rw"][0] += 1
                 d["rw"][1] += r["w5"] + r["w1"]
-    d["comp"] = sum(1 for c in comp if dia_local(c[0]) == dia)
+    d["comp"] = sum(1 for c in comp if no_dia(c[0]))
     skills = [{"key": k, "tok": v[0], "tokn": v[1], "msgs": v[2], "invocations": skill_calls.get(k, 0)} for k, v in d["sk"].items()]
     for k, n in skill_calls.items():
         if k not in d["sk"]:
@@ -1369,11 +1444,25 @@ AGENTES_NATIVOS = {"general-purpose", "Explore", "Plan", "claude-code-guide", "s
 
 
 def _dia(ms):
-    return ms // DIA_MS * DIA_MS if isinstance(ms, (int, float)) and ms else ms
+    """Carimbo de tempo (ms) -> só a data, "AAAA-MM-DD", no fuso desta máquina (o mesmo dos dias do painel).
+    Uma grade só: misturar dia UTC com dia local deixava reconstruir o uso por faixa de horário."""
+    return dia_local(ms) if isinstance(ms, (int, float)) and ms else None
+
+
+def inicio_periodo(dias, agora_ms=None):
+    """Início do período, igual ao do painel: 24 h corridas; 7, 30 e 90 dias são dias inteiros do calendário,
+    contando hoje (começam à meia-noite local), para o 1º dia não entrar pela metade."""
+    agora_ms = agora_ms or int(time.time() * 1000)
+    if not dias:
+        return 0
+    if dias == 1:
+        return agora_ms - DIA_MS
+    meia_noite = datetime.fromtimestamp(agora_ms / 1000).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int((meia_noite - timedelta(days=dias - 1)).timestamp() * 1000)
 
 
 def _sem_hora(x):
-    """Arredonda para o dia (UTC) todo carimbo de tempo da estrutura: o horário exato de cada resposta, bloco
+    """Troca pela data (sem horário) todo carimbo de tempo da estrutura: o horário exato de cada resposta, bloco
     ou sessão revela a rotina de trabalho de quem exporta."""
     if isinstance(x, dict):
         return {k: (_dia(v) if k in CHAVES_TEMPO and isinstance(v, (int, float)) else _sem_hora(v)) for k, v in x.items()}
@@ -1389,29 +1478,34 @@ def _soma(rows, campos):
 def export_summary(days=30):
     """Resumo para compartilhar: números agregados e anonimizados. Sai SEM: títulos de sessão, nomes de projeto,
     caminhos, ids de sessão, conteúdo de mensagens, nomes de skill, de hook, de servidor MCP e de ferramenta MCP,
-    e sem horário exato (tudo arredondado para o dia). Ficam os nomes de modelo, de ferramenta nativa e de
-    subagente nativo. Os servidores MCP saem como "MCP #1, #2..." na ordem do custo."""
+    e sem horário (só a data, no fuso desta máquina). Ficam os nomes de modelo, de ferramenta nativa e de
+    subagente nativo. Os servidores MCP saem como "MCP #1, #2..." na ordem do custo.
+    Só o período escolhido: fica de fora o que é do momento (bloco de 5 h em andamento, sessões paradas) e o que
+    soma o histórico todo (conferência de preço em dinheiro, modelos sem preço de fora do período)."""
     now = int(time.time() * 1000)
-    d = aggregate(now - days * DIA_MS if days else 0)
-    keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "blocks", "activeBlock", "peakBlock", "peakBlockIO",
-            "calibration", "pricing", "pricingTiers", "unknownModels", "semPreco", "charsPerToken", "messages", "sessionCount")
+    frm = inicio_periodo(days, now)
+    d = aggregate(frm, blocos_periodo=True)
+    keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "pricing", "pricingTiers", "charsPerToken",
+            "sessionCount")
     out = {k: d[k] for k in keep}
-    out["schema"] = 4
-    # o instante exato da exportação e do início do período também revelam horário: vão só com o dia (UTC)
+    out["schema"] = 5
     out["generatedAt"] = _dia(now)
-    out["range"] = [_dia(int(x)) for x in d["range"]]
+    out["range"] = [_dia(frm), _dia(now)]
     out["periodDays"] = days
-    # linha do tempo: um ponto por dia (UTC), não por hora: [custo, tokens, respostas, tokens novos]
-    cut = (now - 120 * 864e5) // 3600000
-    diario = {}
-    for k, v in d["hourly"].items():
-        if int(k) >= cut:
-            e = diario.setdefault(str(int(k) * 3600000 // DIA_MS), [0.0, 0, 0, 0])
-            e[0] += v[0]; e[1] += v[1]; e[2] += v[2]; e[3] += v[3]
-    out["diario"] = {k: v for k, v in sorted(diario.items())}
-    # por dia (fuso local): a data (sem horário) e só números por origem, sem nomes de skill
-    out["dias"] = [{"dia": x["dia"], "tok": x["tok"], "tokn": x["tokn"], "msgs": x["msgs"], "sess": x["sess"], "cat": x["cat"],
-                    "nSkills": len(x["sk"]), "gt400": x["gt400"], "rw": x["rw"], "comp": x["comp"]} for x in d["dias"]]
+    # blocos de 5 h que começaram no período (o maior de cada contagem sai deles, não do histórico todo)
+    bl = d["blocksPeriodo"]
+    for b in bl:
+        b.pop("models", None)
+    out["blocks"] = bl
+    out["peakBlock"] = max(bl, key=lambda b: b["tok"], default=None)
+    out["peakBlockIO"] = max(bl, key=lambda b: b["tokIO"], default=None)
+    # conferência de preço: só a situação e o erro (os valores somam o histórico todo, não o período)
+    out["calibration"] = [{k: c[k] for k in ("model", "situacao", "erroMediano", "erroP90", "metodo") if k in c}
+                          for c in d["calibration"] if c.get("situacao")]
+    out["unknownModels"] = [m["key"] for m in d["byModel"] if not price_for(m["key"])[1]]
+    # por dia (fuso local): a data e só números por origem, sem nomes de skill (substitui o antigo "diario" em UTC)
+    out["dias"] = [{"dia": x["dia"], "cost": x["cost"], "tok": x["tok"], "tokn": x["tokn"], "msgs": x["msgs"], "sess": x["sess"],
+                    "cat": x["cat"], "nSkills": len(x["sk"]), "gt400": x["gt400"], "rw": x["rw"], "comp": x["comp"]} for x in d["dias"]]
     out["categorias"] = d["categorias"]
     out["sessCmp"] = d["sessCmp"]
     out["sessions"] = [{"n": i + 1, "first": s["first"], "last": s["last"], "cost": s["cost"], "tok": s["tok"], "tokn": s["tokn"],
@@ -1445,7 +1539,6 @@ def export_summary(days=30):
     out["regravacoes"] = {"total": rg["total"], "porCausa": rg["porCausa"],
                           "porSessao": [{k: s[k] for k in ("n", "cost", "tok", "maxCtx")} for s in rg["porSessao"]],
                           "maiores": [{k: e[k] for k in ("cost", "tok", "ts", "ctx", "gapMin", "causa")} for e in rg["maiores"]]}
-    out["sessoesParadas"] = [{k: s[k] for k in ("paradaMin", "ctx", "ttl", "quente", "custoVolta", "tokVolta")} for s in d["sessoesParadas"]]
     rl = d["releituras"]
     out["releituras"] = {"total": rl["total"], "porFerramenta": [
         {**r, "family": mcp_ids.get(r["family"], r["family"]), "tool": r["tool"] if r["family"] == "(nativas)" else "(todas)"}
@@ -1460,12 +1553,8 @@ def export_summary(days=30):
          else pers.setdefault(s["tipo"], f"(personalizado #{len(pers) + 1})")} for s in d["piso"]["subagentes"]]}
     out["compactacoes"] = {"porGatilho": d["compactacoes"]["porGatilho"],
                            "lista": [{k: c[k] for k in ("ts", "sub", "trigger", "pre", "post")} for c in d["compactacoes"]["lista"]]}
-    for a in out["activeBlock"], out["peakBlock"], out["peakBlockIO"]:
-        if a:
-            a.pop("models", None)
-    for b in out["blocks"]:
-        b.pop("models", None)
-    out["aviso"] = "Anonimizado: sem títulos, projetos, caminhos, ids, nomes de skill/hook/MCP; datas arredondadas para o dia (UTC); MCP como 'MCP #n'."
+    out["aviso"] = ("Anonimizado: sem títulos, projetos, caminhos, ids, nomes de skill/hook/MCP; datas só com o dia (fuso local), "
+                    "sem horário; MCP como 'MCP #n'. Só o período escolhido.")
     return _sem_hora(out)
 
 
@@ -1535,8 +1624,9 @@ class Handler(BaseHTTPRequestHandler):
                 dia = q.get("d", [""])[0]
                 if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dia):
                     raise ParametroInvalido("parametro 'd' deve ser AAAA-MM-DD")
+                frm = inteiro(q, "from", 0, 0, 1 << 62)
                 STORE.scan()
-                return self._send(200, json.dumps(dia_detalhe(dia)).encode(), "application/json")
+                return self._send(200, json.dumps(dia_detalhe(dia, frm)).encode(), "application/json")
             if u.path == "/api/pricing":
                 return self._send(200, json.dumps(PRICING).encode(), "application/json")
             if u.path == "/favicon.ico":
