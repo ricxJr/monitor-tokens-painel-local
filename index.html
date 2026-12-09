@@ -478,11 +478,16 @@ function statusUI(err){
 }
 
 /* ---------- dados ---------- */
+/* Cada pedido tem um número: a resposta de um pedido mais velho (ex.: do período anterior, que chegou depois
+   de trocar o período) é descartada em vez de sobrescrever os dados novos. O início vai arredondado ao minuto,
+   o mesmo passo do cache do servidor. */
+let loadSeq=0,inFlight=0;
 async function load(first){
-  const frm=days?Date.now()-days*864e5:0;
+  const seq=++loadSeq,frm=days?Math.floor((Date.now()-days*864e5)/6e4)*6e4:0;inFlight++;
   try{
-    const r=await fetch('/api/data?from='+Math.floor(frm));if(!r.ok)throw new Error(await r.text());
+    const r=await fetch('/api/data?from='+frm);if(!r.ok)throw new Error(await r.text());
     const j=await r.json();
+    if(seq!==loadSeq)return;
     if(j.loading){
       $('#status').innerHTML=`<i class="dot load"></i>lendo ${fmtInt(j.done)} de ${fmtInt(j.total)}`;
       if(!D)$('#main').innerHTML=`<div class="card loading"><h2>Lendo o histórico</h2><p class="muted">${fmtInt(j.done)} de ${fmtInt(j.total)} arquivos</p><div class="meter"><i style="width:${j.total?j.done/j.total*100:2}%"></i></div><p class="muted small">Na primeira vez leva cerca de 1 minuto. Depois usa o cache.</p></div>`;
@@ -491,8 +496,13 @@ async function load(first){
     D=j;FX=D.fx||null;loadedAt=Date.now();statusUI();
     $('#main').classList.remove('busy');
     if(first||!sig){sig=s;render(true)}else if(s!==sig){sig=s;pendingAt=pendingAt||Date.now()}
-  }catch(e){statusUI(e.message);$('#main').classList.remove('busy')}
+  }catch(e){if(seq===loadSeq){statusUI(e.message);$('#main').classList.remove('busy')}}
+  finally{inFlight--}
 }
+// atualização periódica: não empilha pedidos (se o anterior ainda não voltou, espera o próximo ciclo) e não
+// pede nada com a aba escondida; ao voltar para a aba, atualiza na hora
+function poll(){if(!inFlight&&!document.hidden)load(false)}
+document.addEventListener('visibilitychange',poll);
 // atualização ao vivo sem atrapalhar: só redesenha quando a pessoa não está mexendo
 ['mousemove','wheel','keydown','pointerdown','touchstart'].forEach(ev=>addEventListener(ev,()=>lastAct=Date.now(),{passive:true}));
 setInterval(()=>{
@@ -553,7 +563,8 @@ const badge=(cls,icon,txt,tip)=>`<span class="badge ${cls}"${tip?tipA(tip):''}>$
 const sessCell=(v,r)=>`<span class="tt">${esc(r.title)}</span>${r.project?`<span class="ts">${esc(r.project)}</span>`:''}`;
 const rwBadge=v=>v?badge('b-warn','redo','regravação','A resposta gravou o contexto inteiro no cache de novo (pausa longa, compactação ou troca de modelo).'):badge('b-n','','leitura','Contexto grande relido do cache.');
 const origBadge=r=>r.sk?badge('b-acc','spark',esc(shortSk(r.sk)),'Sob a skill '+esc(r.sk)):r.sub?badge('b-n','bot','subagente'):badge('b-n','','sem skill','Conversa principal, sem nenhuma skill ativa.');
-const skillsCell=(v,r)=>r.nSkills?`<span class="ts" style="max-width:240px"${tipA(r.skills.join(', ')+(r.nSkills>r.skills.length?' …':''))}>${esc(r.skills.map(shortSk).join(', '))}${r.nSkills>r.skills.length?' …':''}</span>`:'<span class="muted">sem skill</span>';
+// o tooltip vira HTML ao aparecer: o nome da skill (texto vindo do transcrito) vai escapado
+const skillsCell=(v,r)=>r.nSkills?`<span class="ts" style="max-width:240px"${tipA(esc(r.skills.join(', '))+(r.nSkills>r.skills.length?' …':''))}>${esc(r.skills.map(shortSk).join(', '))}${r.nSkills>r.skills.length?' …':''}</span>`:'<span class="muted">sem skill</span>';
 
 /* tabela: ordenar, filtrar e expandir sem redesenhar a página */
 function table(id,cols,rows,o={}){TBL[id]={cols,rows,o};return tableHTML(id)}
@@ -747,10 +758,14 @@ async function fetchDay(dia){
   const r=await fetch('/api/dia?d='+encodeURIComponent(dia));if(!r.ok)throw new Error(await r.text());
   const d=await r.json();if(d.loading)throw new Error('ainda lendo o histórico');
   DAYC.set(dia,{t:Date.now(),d});return d}
+/* gaveta: cada abertura tem um número; se outra foi aberta (ou a gaveta fechada) antes de a resposta chegar,
+   a resposta velha é descartada (antes, abrir dois dias seguidos podia mostrar o primeiro) */
+let drSeq=0;
 async function openDay(dia){
+  const k=++drSeq;
   $('#drawer').classList.add('open');$('#scrim').classList.add('open');DR=null;DRK='dia';
   $('#drawer').innerHTML=`<div class="dh"><h2>Carregando…</h2><button class="btn ico" data-close aria-label="Fechar">${ic('xmark')}</button></div>`;
-  try{const d=await fetchDay(dia);if(DRK!=='dia')return;DR=d;renderDrawer(true)}catch(e){$('#drawer').querySelector('h2').textContent='Erro: '+e.message}}
+  try{const d=await fetchDay(dia);if(k!==drSeq)return;DR=d;renderDrawer(true)}catch(e){if(k===drSeq)$('#drawer').querySelector('h2').textContent='Erro: '+e.message}}
 
 /* o que explica o dia, em frases: tudo calculado dos números do servidor */
 function diagnostico(d,B){
@@ -961,11 +976,13 @@ function sess(){
     {tip:'Clique numa linha para ver a curva de contexto, as compactações e os resultados de ferramenta que mais pesaram.',right:`<span class="muted small">${fmtInt(D.sessionCount)} no período</span>${searchBox('sess')}`})}</div></div>`}
 
 async function openSession(id){
+  const k=++drSeq;
   $('#drawer').classList.add('open');$('#scrim').classList.add('open');DR=null;DRK='sess';
   $('#drawer').innerHTML=`<div class="dh"><h2>Carregando…</h2><button class="btn ico" data-close aria-label="Fechar">${ic('xmark')}</button></div>`;
-  try{const d=await (await fetch('/api/session?id='+encodeURIComponent(id))).json();
+  try{const r=await fetch('/api/session?id='+encodeURIComponent(id));if(!r.ok)throw new Error(await r.text());
+    const d=await r.json();if(k!==drSeq)return;
     if(d.loading){$('#drawer').querySelector('h2').textContent='Ainda lendo o histórico…';return}
-    if(DRK!=='sess')return;DR=d;renderDrawer(true)}catch(e){$('#drawer').querySelector('h2').textContent='Erro: '+e.message}
+    DR=d;renderDrawer(true)}catch(e){if(k===drSeq)$('#drawer').querySelector('h2').textContent='Erro: '+e.message}
 }
 function renderDrawer(anim){if(!DR)return;DRK==='dia'?renderDay(anim):renderSession(anim)}
 function renderSession(anim){
@@ -976,7 +993,7 @@ function renderSession(anim){
   const sub=T.filter(t=>t.sub).reduce((a,t)=>a+tk(t),0),total=isNew()?T[T.length-1].cumTokn:T[T.length-1].cumTok;
   const skills=[...new Set(T.map(t=>t.sk).filter(Boolean))];
   const big=T.flatMap(t=>t.bigResult.map(b=>({ts:t.ts,tok:b[0],tool:b[1]}))).sort((a,b)=>b.tok-a.tok).slice(0,10);
-  const cum=i=>{let a=0;for(let j=0;j<=i;j++)a+=tk(M[j]);return a};
+  const acc=[];M.reduce((a,t,i)=>acc[i]=a+tk(t),0);const cum=i=>acc[i]||0;  // acumulado pronto: o tooltip não soma tudo de novo a cada movimento
   $('#drawer').innerHTML=`<div class="dh"><div style="flex:1;min-width:0"><h2>${esc(d.title)}</h2><div class="muted" style="margin-top:6px">${ic('folder')} ${esc(d.project)}${skills.length?` · ${ic('spark')} ${esc(skills.map(shortSk).join(', '))}`:' · sem skill'}</div></div>${close}</div>
    <div class="tiles">${tile({icon:'stack',label:isNew()?'Tokens novos':'Tokens totais',value:fmtN(total),sub:sub?`${fmtN(sub)} em subagentes`:'sem subagentes'})}${tile({icon:'chat',label:'Respostas',value:fmtInt(d.mainTurns),sub:'na conversa principal'})}${tile({icon:'expand',label:'Contexto máx.',value:fmtN(mx)})}${tile({icon:'compress',label:'Compactações',value:fmtInt(nC),sub:`${fmtInt(nR)} regravações de cache`,cls:nR?'warn':''})}</div>
    ${card('Tamanho do contexto a cada resposta',`<div class="keys" style="margin-bottom:8px"><span><i style="background:var(--s1)"></i>contexto</span><span><i style="background:var(--bad)"></i>compactação</span><span><i style="background:var(--s2)"></i>regravação do cache (pausa ou troca de modelo)</span></div><div class="chart h-m" id="dr-chart"></div>`,{tip:'Cada ponto é uma resposta da conversa principal. Passe o mouse para ver o horário, a saída, os tokens acumulados e as ferramentas usadas.'})}
@@ -992,7 +1009,7 @@ function renderSession(anim){
    series:[{type:'line',smooth:.15,showAllSymbol:true,symbol:'circle',symbolSize:M.length>120?0:5,lineStyle:{width:2,color:s1},itemStyle:{color:s1},areaStyle:{color:s1,opacity:.1},
      data:M.map(t=>t.compact?{value:t.ctx,symbolSize:11,itemStyle:{color:bad,borderColor:surf,borderWidth:2}}:t.rw?{value:t.ctx,symbolSize:10,itemStyle:{color:rwc,borderColor:surf,borderWidth:2}}:t.ctx)}]},anim);
 }
-function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open');if(drChart){try{RO.unobserve(drChart.getDom());drChart.dispose()}catch(e){}drChart=null}DR=null;DRK=''}
+function closeDrawer(){drSeq++;$('#drawer').classList.remove('open');$('#scrim').classList.remove('open');if(drChart){try{RO.unobserve(drChart.getDom());drChart.dispose()}catch(e){}drChart=null}DR=null;DRK=''}
 
 /* =============================== FERRAMENTAS =============================== */
 function tool(){
@@ -1099,7 +1116,7 @@ document.addEventListener('focusin',e=>{const t=e.target.closest&&e.target.close
 document.addEventListener('focusout',()=>tip.style.display='none');
 addEventListener('scroll',()=>tip.style.display='none',{passive:true});
 
-chrome();load(true);setInterval(()=>load(false),10000);
+chrome();load(true);setInterval(poll,10000);
 </script>
 </body>
 </html>

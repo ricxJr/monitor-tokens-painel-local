@@ -3,7 +3,7 @@
 
 Só biblioteca padrão. Nada sai da máquina. Uso:  python server.py [--port 8765] [--no-browser]
 """
-import argparse, base64, bisect, collections, glob, hashlib, json, math, os, re, statistics, struct, sys, threading, time, webbrowser
+import argparse, base64, bisect, collections, functools, glob, hashlib, json, math, os, re, statistics, struct, sys, threading, time, webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -37,9 +37,11 @@ with open(PRICING_PATH, encoding="utf-8") as fh:
     PRICING = json.load(fh)
 
 
+@functools.lru_cache(maxsize=512)
 def modelo_base(model):
     """Nome do modelo sem o sufixo de contexto ("[1m]") e sem data ("-20251001"):
-    o custo registrado pelo Claude Code usa "claude-opus-5-5[1m]"; as respostas, "claude-opus-5-5"."""
+    o custo registrado pelo Claude Code usa "claude-opus-5-5[1m]"; as respostas, "claude-opus-5-5".
+    Em cache: são poucos nomes e isto roda centenas de milhares de vezes por leitura do painel."""
     m = re.sub(r"\[[^\]]*\]$", "", model or "")
     return re.sub(r"-\d{8}$", "", m)
 
@@ -377,6 +379,10 @@ def sid_da_chave(key):
     return parts[1].split(".")[0] if len(parts) > 1 else key
 
 
+SALVAR_A_CADA = 60  # s: o cache.json inteiro (dezenas de MB) não é regravado a cada resposta nova
+TOK_CAMPOS = ("i", "o", "th", "cr", "w5", "w1")
+
+
 class Store:
     def __init__(self):
         self.lock = threading.Lock()
@@ -384,6 +390,10 @@ class Store:
         self.last_scan = 0
         self.scan_seconds = 0
         self.prog = [0, 0]
+        self.gen = 0            # muda a cada leitura que trouxe algo novo (chave do cache de respostas da API)
+        self.dirty = False      # há leitura ainda não gravada no cache.json
+        self.saved_at = 0.0
+        self.pastas_ausentes = []
         self._load()
 
     def _load(self):
@@ -396,11 +406,27 @@ class Store:
             self.files = {}
 
     def _save(self):
-        os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
-        tmp = CACHE_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"v": CACHE_VERSION, "files": self.files}, fh)
-        os.replace(tmp, CACHE_PATH)
+        """Grava o cache. Se não der (pasta só de leitura, disco cheio), avisa no console e o painel segue:
+        só a próxima abertura relê mais. Antes, o erro virava 500 na requisição que trouxe dado novo."""
+        try:
+            os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+            tmp = CACHE_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"v": CACHE_VERSION, "files": self.files}, fh)
+            os.replace(tmp, CACHE_PATH)
+            self.dirty = False
+        except OSError as e:
+            print(f"ATENÇÃO: não foi possível gravar o cache em {CACHE_PATH} ({e}). O painel continua funcionando.", flush=True)
+        self.saved_at = time.time()
+
+    def flush(self):
+        """Grava o que ainda não foi gravado (ao encerrar). Não espera mais que 5 s por uma leitura em andamento."""
+        if self.lock.acquire(timeout=5):
+            try:
+                if self.dirty:
+                    self._save()
+            finally:
+                self.lock.release()
 
     def scan(self, force=False):
         with self.lock:
@@ -451,6 +477,9 @@ class Store:
                     st["gone"] = True
                     changed = True
             if changed:
+                self.gen += 1
+                self.dirty = True
+            if self.dirty and (force or time.time() - self.saved_at >= SALVAR_A_CADA):
                 self._save()
             self.last_scan = time.time()
             self.scan_seconds = self.last_scan - t0
@@ -459,20 +488,30 @@ class Store:
         with self.lock:
             return {"arquivados": sum(1 for st in self.files.values() if st.get("gone")),
                     "maquinas": sorted({k.split("/", 1)[0][1:] for k in self.files if k.startswith("@")}),
-                    "pastasAusentes": list(getattr(self, "pastas_ausentes", []))}
+                    "pastasAusentes": list(self.pastas_ausentes)}
 
     def snapshot(self):
+        """(respostas, resultados, títulos, custos, pastas, nº de arquivos, texto injetado, compactações).
+        Não altera os registros do cache: a mesma resposta lida em dois arquivos (sessão retomada ou bifurcada,
+        outra máquina) vira uma cópia com as ferramentas de todos e o maior valor de cada contagem, como já é
+        feito dentro de um arquivo. Os extras voltam junto (antes ficavam num atributo que outra requisição
+        simultânea podia trocar entre a leitura e o uso)."""
         with self.lock:
             recs, res, titles, costs, cwds = {}, {}, {}, {}, {}
+            inj, comp = set(), set()
             for key, st in self.files.items():
                 for mid, r in st["recs"].items():
-                    if mid not in recs:
+                    o = recs.get(mid)
+                    if o is None:
                         recs[mid] = r
-                    else:
-                        o = recs[mid]
-                        seen = {t[0] for t in o["tools"]}
-                        o["tools"] = o["tools"] + [t for t in r["tools"] if t[0] not in seen]
+                        continue
+                    vistos = {t[0] for t in o["tools"]}
+                    novas = [t for t in r["tools"] if t[0] not in vistos]
+                    if novas or any(r.get(k, 0) > o.get(k, 0) for k in TOK_CAMPOS):
+                        recs[mid] = dict(o, tools=o["tools"] + novas, **{k: max(o.get(k, 0), r.get(k, 0)) for k in TOK_CAMPOS})
                 res.update(st["res"])
+                inj.update(tuple(x) for x in st.get("inj", ()))
+                comp.update(tuple(x) for x in st.get("comp", ()))
                 sid = sid_da_chave(key)
                 if st["title"]:
                     titles[sid] = st["title"]
@@ -481,9 +520,9 @@ class Store:
                         costs[sid] = st["cost"]
                 if st["cwd"]:
                     cwds.setdefault(sid, st["cwd"])
-            self._extras = (sorted({tuple(x) for st in self.files.values() for x in st.get("inj", [])}),
-                            sorted({tuple(x) for st in self.files.values() for x in st.get("comp", [])}))
-            return list(recs.values()), res, titles, costs, cwds, len(self.files)
+            # sem ordenar: as somas não dependem da ordem, e ordenar tuplas com sessionId ausente (None)
+            # junto de texto podia quebrar com TypeError
+            return list(recs.values()), res, titles, costs, cwds, len(self.files), list(inj), list(comp)
 
 
 STORE = Store()
@@ -618,26 +657,48 @@ def _fetch_ptax():
     raise RuntimeError("sem cotação nos últimos 10 dias")
 
 
-def get_fx():
-    if _FX["v"] and time.time() - _FX["t"] < 1800:
-        return _FX["v"]
+_FX_LOCK = threading.Lock()
+
+
+def _fx_gravado():
+    try:
+        with open(FX_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def _atualiza_fx():
     try:
         v = _fetch_ptax()
-        os.makedirs(os.path.dirname(FX_PATH), exist_ok=True)
-        with open(FX_PATH, "w", encoding="utf-8") as fh:
-            json.dump(v, fh)
-    except Exception as e:  # sem rede: usa a última cotação gravada, marcada como defasada
         try:
-            with open(FX_PATH, encoding="utf-8") as fh:
-                v = json.load(fh)
+            os.makedirs(os.path.dirname(FX_PATH), exist_ok=True)
+            with open(FX_PATH, "w", encoding="utf-8") as fh:
+                json.dump(v, fh)
+        except OSError:
+            pass
+        _FX["t"], _FX["v"] = time.time(), v
+    except Exception:  # sem rede: usa a última cotação gravada, marcada como defasada; tenta de novo em ~5 min
+        v = _fx_gravado()
+        if v:
             v["stale"] = True
-        except Exception:
-            v = None
-        _FX["t"] = time.time() - 1500  # tenta de novo em ~5 min
-        _FX["v"] = v
-        return v
-    _FX["t"], _FX["v"] = time.time(), v
-    return v
+        _FX["t"], _FX["v"] = time.time() - 1500, v
+    finally:
+        _FX["busy"] = False
+
+
+def get_fx():
+    """Cotação para o painel, sem esperar a rede: a busca no Banco Central roda em segundo plano (antes ela
+    rodava dentro do /api/data e, sem rede, cada tentativa segurava a resposta por até 8 s). Até a primeira
+    busca terminar, vale a última cotação gravada."""
+    with _FX_LOCK:
+        if _FX["v"] is None and not _FX["t"]:
+            _FX["v"] = _fx_gravado()
+        if time.time() - _FX["t"] >= 1800 and not _FX.get("busy"):
+            _FX["busy"] = True
+            _FX["t"] = time.time()  # não dispara outra busca enquanto esta corre
+            threading.Thread(target=_atualiza_fx, daemon=True).start()
+    return _FX["v"]
 
 
 
@@ -715,8 +776,7 @@ def calibracao_sessoes(costs, rec_by_sid_model, comp_by_sid_model):
 
 
 def aggregate(frm=0, to=None):
-    recs, res, titles, costs, cwds, nfiles = STORE.snapshot()
-    inj, comp = STORE._extras
+    recs, res, titles, costs, cwds, nfiles, inj, comp = STORE.snapshot()
     to = to or int(time.time() * 1000) + 1
     all_sorted = sorted(recs, key=lambda r: r["ts"])
     unknown_models = sorted({r["model"] for r in recs if not price_for(r["model"])[1]})
@@ -847,8 +907,12 @@ def aggregate(frm=0, to=None):
     relidos = collections.defaultdict(lambda: {"n": 0, "tok": 0.0, "rel": 0.0, "cost": 0.0, "label": ""})
     skill_calls, agent_calls = collections.Counter(), collections.Counter()
     threads = build_threads(recs)
-    for (sid, ag), msgs in threads.items():
-        for s0, s1 in segments(msgs):
+    # só as conversas com alguma resposta a partir do início do período entram nas contas por período; as
+    # segmentações (compactações) saem uma vez só para todas as contas abaixo
+    no_periodo = {k: msgs for k, msgs in threads.items() if msgs[-1]["ts"] >= frm}
+    segs = {k: segments(msgs) for k, msgs in no_periodo.items()}
+    for (sid, ag), msgs in no_periodo.items():
+        for s0, s1 in segs[(sid, ag)]:
             seg = msgs[s0:s1]
             use1h = sum(x["w1"] for x in seg) > sum(x["w5"] for x in seg)
             vistos = {}
@@ -928,8 +992,8 @@ def aggregate(frm=0, to=None):
     rw_sess = collections.defaultdict(lambda: {"n": 0, "cost": 0.0, "tok": 0, "maxCtx": 0})
     rw_eventos = []
     paradas = []
-    for (sid, ag), msgs in threads.items():
-        inicios = {s0 for s0, _ in segments(msgs)[1:]}
+    for (sid, ag), msgs in no_periodo.items():
+        inicios = {s0 for s0, _ in segs[(sid, ag)][1:]}
         for j in range(1, len(msgs)):
             r = msgs[j]
             if not (frm <= r["ts"] < to) or not regravou(r):
@@ -945,8 +1009,9 @@ def aggregate(frm=0, to=None):
             if not causa.startswith("sem pausa") and causa != "compactação":
                 s = rw_sess[sid]; s["n"] += 1; s["cost"] += custo; s["tok"] += wt; s["maxCtx"] = max(s["maxCtx"], ctx)
             rw_eventos.append((wt, custo, r["ts"], sid, ctx, gap, causa))
-        # sessão parada: só a conversa principal, contexto grande, não limpa, até 7 dias parada
-        if ag or not msgs:
+    # sessão parada: só a conversa principal, contexto grande, não limpa, até 7 dias parada (independe do período)
+    for (sid, ag), msgs in threads.items():
+        if ag or not msgs or now - msgs[-1]["ts"] > 7 * 24 * 3600000:
             continue
         ult = msgs[-1]
         ctx_volta = ult["i"] + ult["cr"] + ult["w5"] + ult["w1"] + ult["o"]
@@ -989,9 +1054,9 @@ def aggregate(frm=0, to=None):
 
     # o que entra no contexto fora das ferramentas (item 7) e imagens coladas (item 5) -------
     pos_thread = {}
-    for kt, msgs in threads.items():
+    for kt, msgs in no_periodo.items():
         ends, u1s = [0] * len(msgs), [False] * len(msgs)
-        for s0, s1 in segments(msgs):
+        for s0, s1 in segs[kt]:
             u1 = sum(x["w1"] for x in msgs[s0:s1]) > sum(x["w5"] for x in msgs[s0:s1])
             for j in range(s0, s1):
                 ends[j], u1s[j] = s1, u1
@@ -1041,7 +1106,7 @@ def aggregate(frm=0, to=None):
 
     # piso fixo: contexto da 1ª resposta de cada conversa (item 8) -----------------------------
     piso_dia, piso_origem, piso_sub = (collections.defaultdict(list) for _ in range(3))
-    for (sid, ag), msgs in threads.items():
+    for (sid, ag), msgs in no_periodo.items():
         r = msgs[0]
         if not (frm <= r["ts"] < to):
             continue
@@ -1174,8 +1239,36 @@ def aggregate(frm=0, to=None):
     }
 
 
+_RESP = collections.OrderedDict()   # chave -> corpo JSON pronto do /api/data
+_RESP_LOCK = threading.Lock()
+
+
+def _mtime(p):
+    try:
+        return os.stat(p).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def dados_json(frm):
+    """Corpo do /api/data. O painel pede a cada 10 s (e cada aba aberta pede de novo); a agregação percorre todo
+    o histórico. Enquanto nada muda (histórico, limites do plano, cotação), a mesma resposta vale até o minuto
+    virar: o que depende do relógio (bloco ativo, sessões paradas) anda de minuto em minuto."""
+    chave = (STORE.gen, int(frm) // 60000, int(time.time() // 60), _mtime(RATE_PATH), id(_FX["v"]))
+    with _RESP_LOCK:
+        corpo = _RESP.get(chave)
+        if corpo is not None:
+            return corpo
+    corpo = json.dumps(aggregate(frm)).encode()
+    with _RESP_LOCK:
+        _RESP[chave] = corpo
+        while len(_RESP) > 6:
+            _RESP.popitem(last=False)
+    return corpo
+
+
 def session_detail(sid):
-    recs, res, titles, costs, cwds, _ = STORE.snapshot()
+    recs, res, titles, costs, cwds, *_ = STORE.snapshot()
     msgs = sorted((r for r in recs if r["sid"] == sid), key=lambda r: r["ts"])
     main = [r for r in msgs if not r["ag"]]
     turns, cum, cum_tok, cum_tokn = [], 0.0, 0, 0
@@ -1200,8 +1293,7 @@ def session_detail(sid):
 def dia_detalhe(dia):
     """Tudo o que explica um dia: origem (sem skill / sob skill / subagente), skills, sessões, projetos, horas,
     ferramentas, regravações de cache e respostas com contexto acima de 400 mil. Calculado na hora, só para o dia pedido."""
-    recs, res, titles, costs, cwds, _ = STORE.snapshot()
-    inj, comp = STORE._extras
+    recs, res, titles, costs, cwds, _, inj, comp = STORE.snapshot()
     sel = sorted((r for r in recs if dia_local(r["ts"]) == dia), key=lambda r: r["ts"])
     d = novo_dia()
     horas = [[0, 0] for _ in range(24)]
@@ -1247,8 +1339,9 @@ def dia_detalhe(dia):
             rr = res.get(t[0])
             if rr:
                 f["tok"] += rr[0] / CHARS_PER_TOKEN
-    # regravações e compactações do dia: precisam da resposta anterior da mesma conversa
-    for msgs in build_threads(recs).values():
+    # regravações e compactações do dia: precisam da resposta anterior da mesma conversa (só as sessões do dia)
+    sids = {r["sid"] for r in sel}
+    for msgs in build_threads(r for r in recs if r["sid"] in sids).values():
         for j in range(1, len(msgs)):
             r = msgs[j]
             if dia_local(r["ts"]) == dia and regravou(r):
@@ -1434,7 +1527,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/data":
                 frm = inteiro(q, "from", 0, 0, 1 << 62)
                 STORE.scan()
-                return self._send(200, json.dumps(aggregate(frm)).encode(), "application/json")
+                return self._send(200, dados_json(frm), "application/json")
             if u.path == "/api/session":
                 STORE.scan()
                 return self._send(200, json.dumps(session_detail(q.get("id", [""])[0])).encode(), "application/json")
@@ -1527,16 +1620,19 @@ def main():
             print(f"{info['arquivados']} arquivos do cache não existem mais no disco; o histórico deles foi mantido.", flush=True)
         for rot in info["pastasAusentes"]:
             print(f"ATENÇÃO: a pasta '{rot}' de pastas.txt não foi encontrada.", flush=True)
-        for m in sorted({x["model"] for x in aggregate()["semPreco"]}):
+        for m in sorted({modelo_base(r["model"]) for r in STORE.snapshot()[0] if not price_for(r["model"])[1]}):
             print(f"ATENÇÃO: modelo sem preço em pricing.json: {m} (o custo dele fica de fora dos totais).", flush=True)
 
     threading.Thread(target=primeira_leitura, daemon=True).start()
+    get_fx()  # a cotação começa a ser buscada já, em segundo plano
     if not a.no_browser:
         webbrowser.open(url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        STORE.flush()  # o cache é gravado no máximo a cada minuto: grava o que faltou
 
 
 if __name__ == "__main__":
