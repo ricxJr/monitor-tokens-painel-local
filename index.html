@@ -577,16 +577,18 @@ const searchBox=id=>`<label class="search">${ic('search')}<input data-filter="${
 
 
 /* ---------- séries por dia (ou por hora em 24 h) ---------- */
+/* D.hourly já vem só com as respostas do período (a hora em que ele começa entra pela parte de dentro):
+   nada é descartado aqui, e a soma do gráfico bate com os totais */
 function timeSeries(){
-  const frm=D.range[0],byHour=days===1,map=new Map();
-  for(const [h,v] of Object.entries(D.hourly)){const ms=h*36e5;if(frm&&ms<frm)continue;
+  const byHour=days===1,map=new Map();
+  for(const [h,v] of Object.entries(D.hourly)){const ms=h*36e5;
     const d=new Date(ms),k=byHour?ms:new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
     const e=map.get(k)||{k,cost:0,tok:0,tokn:0,n:0};e.cost+=v[0];e.tok+=v[1];e.n+=v[2];e.tokn+=v[3]||0;map.set(k,e)}
   if(!map.size)return [];
   const E=k=>({k,cost:0,tok:0,tokn:0,n:0});
   const ks=[...map.keys()].sort((a,b)=>a-b),out=[];
-  if(byHour){const end=Math.floor(Date.now()/36e5)*36e5;for(let t=Math.max(ks[0],Math.floor(frm/36e5)*36e5);t<=end;t+=36e5)out.push(map.get(t)||E(t))}
-  else{const d=new Date(frm?Math.max(frm,ks[0]):ks[0]);d.setHours(0,0,0,0);const end=new Date();end.setHours(0,0,0,0);
+  if(byHour){const end=Math.floor(Date.now()/36e5)*36e5;for(let t=ks[0];t<=end;t+=36e5)out.push(map.get(t)||E(t))}
+  else{const d=new Date(ks[0]);d.setHours(0,0,0,0);const end=new Date();end.setHours(0,0,0,0);
     for(;d<=end;d.setDate(d.getDate()+1)){const t=d.getTime();out.push(map.get(t)||E(t))}}
   return out}
 const tsLabel=(k,long)=>days===1?new Date(k).toLocaleTimeString('pt-BR',{hour:'2-digit'})+'h':new Date(k).toLocaleDateString('pt-BR',long?{weekday:'short',day:'2-digit',month:'2-digit'}:{day:'2-digit',month:'2-digit'});
@@ -658,7 +660,7 @@ function geral(){
   return h}
 const bt=b=>isNew()?b.tokIO:b.tok;
 function blocoCard(){
-  const ab=D.activeBlock,pkb=D.peakBlock,lim=limit.tok>0?limit.tok:0;
+  const ab=D.activeBlock,pkb=(isNew()?D.peakBlockIO:D.peakBlock)||D.peakBlock,lim=limit.tok>0?limit.tok:0;
   const plan=D.rateLimits?'':`<div class="note-line">${ic('info')}<span>Limite oficial do plano: não configurado</span>${info('O percentual real dos limites de 5 horas e semanal vem do próprio Claude Code (campo <code>rate_limits</code> da status line, para Pro/Max/Ultra). Configure o <code>statusline-captura</code> como <code>statusLine</code> (veja o README). Sem isso, o painel <b>não sabe</b> quanto resta do limite. Para Team/Enterprise, vale o <code>/usage</code>.')}</div>`;
   const T='Bloco de 5 horas agora',TIP='Janela de 5 horas estimada pelas mensagens desta máquina, contada em '+tokWord()+' (muda no seletor do topo). O limite real do plano não é só isso: veja o quadro “Limites do plano”, se configurado.';
   if(!ab)return card(T,`<div class="blk-body">${ring(0,'var(--acc)',150,14,`<b>—</b><span>sem bloco</span>`)}<div class="blk-stats"><div><span class="k">Nenhum bloco ativo</span><span class="s">O próximo começa na sua próxima mensagem.</span></div>${pkb?`<div><span class="k">Maior bloco já visto</span><b style="font-size:22px">${fmtN(bt(pkb))}</b><span class="s">${fmtD(pkb.first)}</span></div>`:''}</div></div>${plan}`,{tip:TIP,cls:'blk'});
@@ -669,7 +671,7 @@ function blocoCard(){
   else if(pkb&&bt(pkb)>0){const p=now/bt(pkb);mt=`<div class="mt"><div class="mt-h"><span>Comparado ao seu maior bloco</span><b>${fmtP(p)}</b></div><div class="meter"><i style="width:${Math.min(p,1)*100}%"></i></div><div class="mt-s">Maior bloco: ${fmtN(bt(pkb))} em ${fmtD(pkb.first)} · só referência, não é limite</div></div>`}
   return card(T,`<div class="blk-body">${ring(el/300,'var(--acc)',156,14,`<b>${fmtMin(ab.remainingMin)}</b><span>para virar</span>`)}
     <div class="blk-stats"><div><span class="k">Gasto no bloco</span><b class="hero">${fmtN(now)}</b><span class="s">${tokWord()} · ${fmtInt(ab.msgs)} respostas</span></div>
-    <div class="pair"><div${tipA('Tokens da última hora de uso.')}><span class="k">Ritmo agora</span><b>${fmtN(rate)}/h</b></div><div${tipA('Se o ritmo da última hora continuar até o bloco virar.')}><span class="k">Projeção ao fim</span><b class="${lim&&pj>1?'bad':''}">${fmtN(proj)}</b></div></div></div></div>${mt}${plan}`,{tip:TIP,meta:'vira às '+fmtHM(ab.end),cls:'blk'})}
+    <div class="pair"><div${tipA(ab.recentMin&&ab.recentMin<59?'Tokens por hora no ritmo desde o início do bloco ('+fmtMin(ab.recentMin)+').':'Tokens da última hora de uso.')}><span class="k">Ritmo agora</span><b>${fmtN(rate)}/h</b></div><div${tipA('Se o ritmo da última hora continuar até o bloco virar.')}><span class="k">Projeção ao fim</span><b class="${lim&&pj>1?'bad':''}">${fmtN(proj)}</b></div></div></div></div>${mt}${plan}`,{tip:TIP,meta:'vira às '+fmtHM(ab.end),cls:'blk'})}
 function limitesPlano(){
   const R=D.rateLimits;if(!R)return '';
   const wd=s=>new Date(s*1000).toLocaleString('pt-BR',{weekday:'short',hour:'2-digit',minute:'2-digit'});
@@ -690,8 +692,8 @@ function blocksOpt(lim){
      data:bs.map((b,i)=>({value:bt(b),itemStyle:{color:cv('--s1'),opacity:isAct(b)?1:.45,borderRadius:[4,4,0,0]},label:{show:isAct(b)||i===mi,position:'top',color:cv('--t1'),fontSize:12,fontWeight:650,formatter:()=>isAct(b)?'agora':fmtN(bt(b))}})),
      markLine:lim?{silent:true,symbol:'none',lineStyle:{color:cv('--bad'),type:'dashed',width:1.5},label:{position:'insideEndTop',color:cv('--t2'),formatter:'cota '+fmtN(lim)},data:[{yAxis:lim}]}:undefined}]}}
 function heatOpt(){
-  const frm=D.range[0],g=Array.from({length:7},()=>Array(24).fill(0)),ix=isNew()?3:1;
-  for(const [h,v] of Object.entries(D.hourly)){const ms=h*36e5;if(frm&&ms<frm)continue;const d=new Date(ms);g[d.getDay()][d.getHours()]+=v[ix]||0}
+  const g=Array.from({length:7},()=>Array(24).fill(0)),ix=isNew()?3:1;
+  for(const [h,v] of Object.entries(D.hourly)){const d=new Date(h*36e5);g[d.getDay()][d.getHours()]+=v[ix]||0}
   const order=[1,2,3,4,5,6,0],nm=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'],full=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
   const data=[];let mx=0;order.forEach((d,r)=>{for(let x=0;x<24;x++){data.push([x,r,g[d][x]]);mx=Math.max(mx,g[d][x])}});
   if(!mx)return emptyOpt();
@@ -761,15 +763,15 @@ function diagnostico(d,B){
     L.push({t:'n',i:'chat',h:`<b>${fmtInt(n)}</b> respostas (${pctTxt(rv)} no volume) de <b>${fmtN(t)}</b> tokens cada (${pctTxt(rp)} por resposta; média ${fmtN(B.tokPorResp)}). ${Math.abs(v/B.mediaTok-1)<.15?'':pesou?'A diferença veio mais do <b>peso de cada resposta</b> (contexto maior) do que da quantidade.':'A diferença veio mais da <b>quantidade de respostas</b> do que do peso de cada uma.'}`})}
   if(!cs&&n>=20)L.push({t:'warn',i:'spark',h:`<b>Nenhuma skill foi acionada</b>: toda a conversa rodou sem skill${cb?` (mais ${P(cb)} em subagentes)`:''}. Se o trabalho se repete, pode valer uma skill.`});
   else if(cs){
-    const t0=d.skills[0],tS=ms?cs/ms:0,tM=mm?cm/mm:0;
+    const t0=[...(d.skills||[])].sort((a,b)=>tkA([b.tok,b.tokn])-tkA([a.tok,a.tokn]))[0],tS=ms?cs/ms:0,tM=mm?cm/mm:0;
     L.push({t:cs/v>=.4?'warn':'n',i:'spark',h:`<b>${P(cs)}</b> dos tokens vieram sob skill${t0&&t0.tok?` (<b>${esc(t0.key)}</b>: ${P(tkA([t0.tok,t0.tokn]))})`:''}. Cada resposta sob skill teve <b>${fmtN(tS)}</b> tokens${tM?`, contra <b>${fmtN(tM)}</b> na conversa sem skill (${pctTxt(tS/tM-1)})`:''}.`})}
   const pesada=(d.skills||[]).filter(s=>s.msgs>=10).map(s=>({s,r:(tkA([s.tok,s.tokn])/s.msgs)/(B.tokPorResp||1)-1})).filter(x=>x.r>.3).sort((a,b)=>b.r-a.r)[0];
   if(pesada)L.push({t:'warn',i:'alert',h:`A skill <b>${esc(pesada.s.key)}</b> teve respostas ${pctTxt(pesada.r)} mais pesadas que a média do período (${fmtN(tkA([pesada.s.tok,pesada.s.tokn])/pesada.s.msgs)} por resposta, em ${fmtInt(pesada.s.msgs)} respostas).`});
   if(cb&&cb/v>=.15)L.push({t:'warn',i:'bot',h:`Subagentes gastaram <b>${P(cb)}</b> dos tokens (${fmtN(cb)} em ${fmtInt(d.cat.sub[2])} respostas). Cada execução paga o contexto inicial de novo.`});
   if(d.rw[0]){const sh=d.rw[1]/(d.tokn||1);
     L.push({t:sh>=.05?'warn':'n',i:'redo',h:`<b>${fmtInt(d.rw[0])}</b> regravações de cache gravaram <b>${fmtN(d.rw[1])}</b> tokens (${fmtP(sh)} dos tokens novos do dia): pausa longa, compactação ou troca de modelo.`})}
-  if(d.gt400[2])L.push({t:d.gt400[0]/(d.tok||1)>=.3?'warn':'n',i:'expand',h:`<b>${fmtInt(d.gt400[2])}</b> respostas com contexto acima de 400 mil somaram <b>${fmtN(tkA(d.gt400))}</b> tokens (${P(tkA(d.gt400))} do dia). É a hora de <code>/compact</code> ou sessão nova.`});
-  const s0=(d.sessoes||[])[0];
+  if(d.gt400[2])L.push({t:tkA(d.gt400)/(v||1)>=.3?'warn':'n',i:'expand',h:`<b>${fmtInt(d.gt400[2])}</b> respostas com contexto acima de 400 mil somaram <b>${fmtN(tkA(d.gt400))}</b> tokens (${P(tkA(d.gt400))} do dia). É a hora de <code>/compact</code> ou sessão nova.`});
+  const s0=[...(d.sessoes||[])].sort((a,b)=>tk(b)-tk(a))[0];
   if(s0&&d.sess>1&&tk(s0)/v>=.5)L.push({t:'n',i:'chat',h:`A sessão <b>${esc(s0.title)}</b> concentrou <b>${P(tk(s0))}</b> do dia${s0.skills.length?'':' e não usou nenhuma skill'}.`});
   if(d.comp)L.push({t:'n',i:'compress',h:`${fmtInt(d.comp)} compactaç${d.comp>1?'ões':'ão'} no dia.`});
   return L}
@@ -779,8 +781,8 @@ function renderDay(anim){
   const diag=diagnostico(d,B);
   const origem=[['main','Conversa sem skill','var(--t3)'],['skill','Sob skill','var(--s3)'],['sub','Subagentes','var(--s7)']].map(([k,nome,cor])=>({nome,cor,v:tkA(d.cat[k]),msgs:d.cat[k][2],tpr:d.cat[k][2]?tkA(d.cat[k])/d.cat[k][2]:0,p:v?tkA(d.cat[k])/v:0}));
   const base=origem[0].tpr;
-  const skillRows=(d.skills||[]).map(s=>({...s,v:tkA([s.tok,s.tokn]),tpr:s.msgs?tkA([s.tok,s.tokn])/s.msgs:0}));
-  const sessRows=(d.sessoes||[]).map(s=>({...s,v:tk(s),nSkills:s.skills.length}));
+  const skillRows=(d.skills||[]).map(s=>({...s,v:tkA([s.tok,s.tokn]),tpr:s.msgs?tkA([s.tok,s.tokn])/s.msgs:0})).sort((a,b)=>b.v-a.v||b.invocations-a.invocations);
+  const sessRows=(d.sessoes||[]).map(s=>({...s,v:tk(s),nSkills:s.skills.length})).sort((a,b)=>b.v-a.v);
   const ferr=(d.ferramentas||[]);
   $('#drawer').innerHTML=`<div class="dh"><div style="flex:1;min-width:0"><h2>${esc(dayLong(d.dia).replace(/^./,c=>c.toUpperCase()))}</h2><div class="muted" style="margin-top:6px">${fmtInt(d.sess)} sessões · ${fmtInt(n)} respostas</div></div>${close}</div>
    <div class="tiles">${tile({icon:'stack',label:isNew()?'Tokens novos':'Tokens',value:fmtN(v),sub:B.mediaTok?`${pctTxt(v/B.mediaTok-1)} sobre a média dos dias`:''})}${tile({icon:'chat',label:'Tokens por resposta',value:fmtN(t),sub:B.tokPorResp?`${pctTxt(t/B.tokPorResp-1)} sobre a média`:''})}${tile({icon:'layers',label:'Contexto máx.',value:fmtN(d.maxCtx)})}${tile({icon:'redo',label:'Regravação de cache',value:fmtN(d.rw[1]),sub:`${fmtInt(d.rw[0])} vezes`,cls:d.rw[1]/(d.tokn||1)>=.05?'warn':''})}</div>
@@ -843,8 +845,9 @@ function compareHTML(a,b){
 
 /* =============================== SKILLS =============================== */
 function skill(){
-  const S=D.skills.map(s=>({...s,v:tk(s),tpr:s.msgs?tk(s)/s.msgs:0,ctxM:s.msgs?s.ctx/s.msgs:0,txtM:s.txtN?s.txtTok/s.txtN:0})),
-    A=D.agents.map(s=>({...s,v:tk(s),tpr:s.msgs?tk(s)/s.msgs:0,tpe:s.runs?tk(s)/s.runs:0,ctxM:s.msgs?s.ctx/s.msgs:0})),
+  // o servidor ordena por todos os tokens; aqui a ordem segue a contagem escolhida no topo
+  const S=D.skills.map(s=>({...s,v:tk(s),tpr:s.msgs?tk(s)/s.msgs:0,ctxM:s.msgs?s.ctx/s.msgs:0,txtM:s.txtN?s.txtTok/s.txtN:0})).sort((a,b)=>b.v-a.v||(b.invocations||0)-(a.invocations||0)),
+    A=D.agents.map(s=>({...s,v:tk(s),tpr:s.msgs?tk(s)/s.msgs:0,tpe:s.runs?tk(s)/s.runs:0,ctxM:s.msgs?s.ctx/s.msgs:0})).sort((a,b)=>b.v-a.v),
     c=D.categorias,cm=c.main,cs=c.skill,cb=c.sub,sc=D.sessCmp,T=tk(D.totals)||1,base=tpr(cm);
   const si=S.reduce((a,s)=>a+(s.invocations||0),0),ar=A.reduce((a,s)=>a+(s.runs||0),0);
   const nS=sc.com.n+sc.sem.n,tpsC=sc.com.n?(isNew()?sc.com.tokn:sc.com.tok)/sc.com.n:0,tpsS=sc.sem.n?(isNew()?sc.sem.tokn:sc.sem.tok)/sc.sem.n:0;
@@ -952,7 +955,7 @@ function pisoOpt(){
 
 /* =============================== SESSÕES =============================== */
 function sess(){
-  const SS=D.sessions.map(s=>({...s,v:tk(s),sv:isNew()?s.subTokn:s.subTok})),PR=D.byProject.map(r=>({...r,v:tk(r)}));
+  const SS=D.sessions.map(s=>({...s,v:tk(s),sv:isNew()?s.subTokn:s.subTok})).sort((a,b)=>b.v-a.v),PR=D.byProject.map(r=>({...r,v:tk(r)}));
   return `<div class="g"><div class="c4">${card('Projetos que mais gastaram',rankBars(PR,{v:'v',name:r=>r.key,tip:r=>`<b>${esc(r.key)}</b><br>${fmtN(tk(r))} ${tokWord()} · ${fmtInt(r.msgs)} respostas`,max:14}),{meta:fmtInt(D.byProject.length)+' projetos'})}</div>
   <div class="c8">${card('Sessões',table('sess',[{k:'title',h:'Sessão',tx:1,f:sessCell},{k:'skills',h:'Skills',l:1,f:skillsCell,tip:'Skills acionadas na sessão. “sem skill” = nenhuma.'},{k:'last',h:'Última msg',f:fmtD},{k:'msgs',h:'Resp.',f:fmtInt},{k:'maxCtx',h:'Contexto máx.',f:fmtN,tip:'Maior prompt (entrada + cache) numa única resposta.'},{k:'cacheShare',h:'Cache',f:fmtP,tip:'Parte do prompt lida do cache.'},{k:'sv',h:'Subagentes',f:v=>v>0?fmtN(v):'<span class="muted">—</span>',tip:'Tokens gastos por subagentes.'},{k:'v',h:isNew()?'Tokens novos':'Tokens',f:fmtN,bar:1}],SS,{limit:15,keys:['project'],row:r=>` class="click" data-sid="${esc(r.id)}"`}),
     {tip:'Clique numa linha para ver a curva de contexto, as compactações e os resultados de ferramenta que mais pesaram.',right:`<span class="muted small">${fmtInt(D.sessionCount)} no período</span>${searchBox('sess')}`})}</div></div>`}
@@ -994,9 +997,10 @@ function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classLi
 /* =============================== FERRAMENTAS =============================== */
 function tool(){
   const F=D.families.map(f=>({...f,v:pk(f)})).sort((a,b)=>b.v-a.v),T=D.tools.map(t=>({...t,v:pk(t)})).sort((a,b)=>b.v-a.v);
-  const calls=F.reduce((a,f)=>a+f.calls,0),cc=F.reduce((a,f)=>a+f.v,0),errs=T.reduce((a,t)=>a+(t.errors||0),0),top=F[0],TK=tk(D.totals)||1;
+  // totais pelas famílias (completas); a lista de ferramentas vem cortada nas 120 mais pesadas
+  const calls=F.reduce((a,f)=>a+f.calls,0),cc=F.reduce((a,f)=>a+f.v,0),errs=F.reduce((a,f)=>a+(f.errors||0),0),top=F[0],TK=tk(D.totals)||1;
   let h=`<div class="tiles">
-   ${tile({icon:'wrench',label:'Chamadas',value:fmtInt(calls),sub:`${fmtInt(T.length)} ferramentas diferentes`})}
+   ${tile({icon:'wrench',label:'Chamadas',value:fmtInt(calls),sub:`${fmtInt(D.toolCount??T.length)} ferramentas diferentes`})}
    ${tile({icon:'stack',label:'Peso no contexto',value:fmtN(cc),sub:`${fmtP(cc/TK)} dos ${tokWord()}`,tip:`Para cada chamada: tokens do resultado (estimados em ${NF1.format(D.charsPerToken)} caracteres/token) mais o quanto foram relidos pelas respostas seguintes até a próxima compactação. Em “sem cache lido” conta só o resultado.`,meter:{v:cc/TK}})}
    ${tile({icon:'plug',label:'Origem mais pesada',value:top?esc(top.family==='(nativas)'?'Nativas':top.family):'—',sub:top?`${fmtN(top.v)} · ${fmtInt(top.calls)} chamadas`:'',tip:top?esc(famName(top.family)):''})}
    ${tile({icon:'alert',label:'Erros de ferramenta',value:fmtInt(errs),sub:'resultados marcados como erro',cls:errs?'warn':''})}
@@ -1008,7 +1012,8 @@ function tool(){
 
 /* =============================== US$ E DADOS (única aba em dinheiro) =============================== */
 function seatTile(eq){
-  const n=Math.max(1,days||Math.ceil((D.range[1]-D.range[0])/864e5)),real=seat*n/30,x=real?eq/real:0;
+  // em "Tudo" o período começa no 1º dia com uso (o início do range é 0, ou seja, 1970)
+  const n=Math.max(1,days||diasFull().length),real=seat*n/30,x=real?eq/real:0;
   return tile({icon:'coin',label:'Consumo × assento',value:NF1.format(x)+'×',sub:`${fmtC(eq)} ÷ ${fmtC(real)} de assento`,tip:`Assento informado: US$ ${NF0.format(seat)}/mês, proporcional a ${n} dias. O consumo equivalente é o uso valorado na tabela da API: não é o que o plano cobra.`,cls:x>1?'warn':''})}
 function dailyCostOpt(S){
   if(!S.length)return emptyOpt();

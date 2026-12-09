@@ -743,35 +743,44 @@ def aggregate(frm=0, to=None):
         cur["msgs"] += 1
         cur["models"][r["model"]] = cur["models"].get(r["model"], 0) + c
     now = int(time.time() * 1000)
+    ts_sorted = [r["ts"] for r in all_sorted]
     active = None
     if blocks:
         b = blocks[-1]
         if now < b["end"] and now - b["last"] < BLOCK_MS:
             el = max(now - b["first"], 60000) / 60000
-            recent = [r for r in all_sorted if r["ts"] >= now - 3600000 and r["ts"] >= b["start"]]
+            # ritmo recente: a última hora ou, se o bloco começou há menos de 1 h, desde a 1ª mensagem dele.
+            # Dividir sempre por 60 min subestimava o ritmo (e a projeção) na 1ª hora do bloco.
+            ini = max(now - 3600000, b["first"])
+            jan = max(now - ini, 60000) / 60000
+            recent = all_sorted[bisect.bisect_left(ts_sorted, ini):]
             rc = sum(cost_of[r["id"]][0] for r in recent)
             rt = sum(tok_de(r) for r in recent)
             rtn = sum(tokn_de(r) for r in recent)
             rem = max(b["end"] - now, 0) / 60000
             active = dict(b, elapsedMin=el, remainingMin=rem, burnCostPerMin=b["cost"] / el, burnTokPerMin=b["tok"] / el,
-                          recentCostPerMin=rc / 60, recentTokPerMin=rt / 60, recentTokIOPerMin=rtn / 60,
-                          projCost=b["cost"] + (rc / 60) * rem, projTok=b["tok"] + (rt / 60) * rem,
-                          projTokIO=b["tokIO"] + (rtn / 60) * rem)
-    peak = max(blocks, key=lambda b: b["cost"], default=None)
+                          recentMin=jan, recentCostPerMin=rc / jan, recentTokPerMin=rt / jan, recentTokIOPerMin=rtn / jan,
+                          projCost=b["cost"] + (rc / jan) * rem, projTok=b["tok"] + (rt / jan) * rem,
+                          projTokIO=b["tokIO"] + (rtn / jan) * rem)
+    # o painel mede tokens: o maior bloco é o de mais tokens (e o de mais tokens novos, para "sem cache lido"),
+    # não o de maior custo (um bloco de modelo caro pode custar mais com menos tokens)
+    peak = max(blocks, key=lambda b: b["tok"], default=None)
+    peak_io = max(blocks, key=lambda b: b["tokIO"], default=None)
     blocks_out = [dict(b) for b in blocks[-40:]]
 
-    # séries horárias (UTC; o cliente agrupa no fuso local) -------------------------------
+    # recorte por intervalo ---------------------------------------------------------------
+    sel = all_sorted[bisect.bisect_left(ts_sorted, frm):bisect.bisect_left(ts_sorted, to)]
+
+    # séries horárias (UTC; o cliente agrupa no fuso local), só do período: a hora em que o período começa entra
+    # só com as respostas de dentro dele, e a soma dos gráficos bate com os totais ------------------------------
     hourly = {}
-    for r in all_sorted:
+    for r in sel:
         h = r["ts"] // 3600000
         e = hourly.setdefault(h, [0.0, 0, 0, 0])  # [custo, tokens, respostas, tokens novos]
         e[0] += cost_of[r["id"]][0]
         e[1] += tok_de(r)
         e[2] += 1
         e[3] += tokn_de(r)
-
-    # recorte por intervalo ---------------------------------------------------------------
-    sel = [r for r in all_sorted if frm <= r["ts"] < to]
     faixas = {n: {"faixa": n, "msgs": 0, "cost": 0.0, "tok": 0, "tokn": 0} for _, _, n in FAIXAS_CTX}
     tot = collections.Counter()
     kind_cost = collections.Counter()
@@ -846,7 +855,9 @@ def aggregate(frm=0, to=None):
             for j, r in enumerate(seg):
                 dentro = frm <= r["ts"] < to
                 p, _ = price_for(r["model"], ctx_de(r))  # faixa da resposta que emitiu a chamada (aproximação)
-                after = len(seg) - 1 - j
+                # o resultado entra no contexto na resposta seguinte (j+1), onde é gravado no cache, e é RELIDO
+                # pelas que vêm depois dela até a compactação: mesma conta do texto injetado (custo_contexto)
+                after = max(len(seg) - 2 - j, 0)
                 for tt in r["tools"]:
                     tid, name, extra = tt[0], tt[1], tt[2]
                     # releitura: mesma ferramenta, mesma entrada, de novo entre duas compactações (item 6)
@@ -898,9 +909,9 @@ def aggregate(frm=0, to=None):
     fam_rows = {}
     for t in tool_rows:
         f = fam_rows.setdefault(t["family"], {"family": t["family"], "calls": 0, "resultTok": 0.0, "tok": 0.0, "rel": 0.0,
-                                              "ctxCost": 0.0, "tools": 0})
+                                              "ctxCost": 0.0, "tools": 0, "errors": 0})
         f["calls"] += t["calls"]; f["resultTok"] += t["resultTok"]; f["tok"] += t["tok"]; f["rel"] += t["rel"]
-        f["ctxCost"] += t["ctxCost"]; f["tools"] += 1
+        f["ctxCost"] += t["ctxCost"]; f["tools"] += 1; f["errors"] += t["errors"]
     # custo por servidor MCP atribuído (turnos em que o harness marcou o servidor)
     mcp_attr = collections.defaultdict(lambda: collections.Counter())
     for r in sel:
@@ -1148,8 +1159,11 @@ def aggregate(frm=0, to=None):
         "totals": dict(tot), "costByKind": dict(kind_cost), "cacheHit": tot["cr"] / cache_den if cache_den else 0,
         "byModel": plain(by_model), "byProject": plain(by_proj), "byEntry": plain(by_entry), "byEffort": plain(by_eff),
         "sessions": sess_rows[:200], "sessionCount": len(sess_rows), "skills": skills, "agents": agents,
-        "tools": sorted(tool_rows, key=lambda x: -x["ctxCost"])[:120], "families": sorted(fam_rows.values(), key=lambda x: -x["ctxCost"]),
-        "blocks": blocks_out, "activeBlock": active, "peakBlock": peak, "hourly": {str(k): v for k, v in hourly.items()},
+        # as 120 ferramentas que mais pesaram em TOKENS (resultado + relido), a medida do painel; famílias completas
+        "tools": sorted(tool_rows, key=lambda x: -(x["tok"] + x["rel"]))[:120], "toolCount": len(tool_rows),
+        "families": sorted(fam_rows.values(), key=lambda x: -x["ctxCost"]),
+        "blocks": blocks_out, "activeBlock": active, "peakBlock": peak, "peakBlockIO": peak_io,
+        "hourly": {str(k): v for k, v in hourly.items()},
         "expensive": exp_rows, "calibration": [dict(model=m, **v) for m, v in calib.items()],
         "faixasContexto": [faixas[n] for _, _, n in FAIXAS_CTX], "regravacoes": regravacoes, "sessoesParadas": paradas,
         "releituras": releituras, "injetado": injetado, "imagens": imagens, "piso": piso, "compactacoes": compactacoes,
@@ -1285,12 +1299,14 @@ def export_summary(days=30):
     e sem horário exato (tudo arredondado para o dia). Ficam os nomes de modelo, de ferramenta nativa e de
     subagente nativo. Os servidores MCP saem como "MCP #1, #2..." na ordem do custo."""
     now = int(time.time() * 1000)
-    d = aggregate(now - days * 864e5 if days else 0)
-    keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "blocks", "activeBlock", "peakBlock",
-            "calibration", "pricing", "pricingTiers", "unknownModels", "semPreco", "charsPerToken", "messages", "range", "sessionCount")
+    d = aggregate(now - days * DIA_MS if days else 0)
+    keep = ("totals", "costByKind", "cacheHit", "byModel", "byEntry", "byEffort", "blocks", "activeBlock", "peakBlock", "peakBlockIO",
+            "calibration", "pricing", "pricingTiers", "unknownModels", "semPreco", "charsPerToken", "messages", "sessionCount")
     out = {k: d[k] for k in keep}
-    out["schema"] = 3
-    out["generatedAt"] = now
+    out["schema"] = 4
+    # o instante exato da exportação e do início do período também revelam horário: vão só com o dia (UTC)
+    out["generatedAt"] = _dia(now)
+    out["range"] = [_dia(int(x)) for x in d["range"]]
     out["periodDays"] = days
     # linha do tempo: um ponto por dia (UTC), não por hora: [custo, tokens, respostas, tokens novos]
     cut = (now - 120 * 864e5) // 3600000
@@ -1300,8 +1316,8 @@ def export_summary(days=30):
             e = diario.setdefault(str(int(k) * 3600000 // DIA_MS), [0.0, 0, 0, 0])
             e[0] += v[0]; e[1] += v[1]; e[2] += v[2]; e[3] += v[3]
     out["diario"] = {k: v for k, v in sorted(diario.items())}
-    # por dia (fuso local): só números por origem, sem nomes de skill
-    out["dias"] = [{"tok": x["tok"], "tokn": x["tokn"], "msgs": x["msgs"], "sess": x["sess"], "cat": x["cat"],
+    # por dia (fuso local): a data (sem horário) e só números por origem, sem nomes de skill
+    out["dias"] = [{"dia": x["dia"], "tok": x["tok"], "tokn": x["tokn"], "msgs": x["msgs"], "sess": x["sess"], "cat": x["cat"],
                     "nSkills": len(x["sk"]), "gt400": x["gt400"], "rw": x["rw"], "comp": x["comp"]} for x in d["dias"]]
     out["categorias"] = d["categorias"]
     out["sessCmp"] = d["sessCmp"]
@@ -1344,10 +1360,14 @@ def export_summary(days=30):
     ij = d["injetado"]
     out["injetado"] = {"total": ij["total"], "porCategoria": ij["porCategoria"]}  # sem "por nome": são nomes de skill, hook e arquivo
     out["imagens"] = {"total": d["imagens"]["total"]}
-    out["piso"] = d["piso"]
+    # piso dos subagentes: o nome de subagente personalizado também é nome do usuário (como skill e MCP)
+    pers = {}
+    out["piso"] = {**d["piso"], "subagentes": [
+        {**s, "tipo": s["tipo"] if s["tipo"] in AGENTES_NATIVOS or s["tipo"] == "?"
+         else pers.setdefault(s["tipo"], f"(personalizado #{len(pers) + 1})")} for s in d["piso"]["subagentes"]]}
     out["compactacoes"] = {"porGatilho": d["compactacoes"]["porGatilho"],
                            "lista": [{k: c[k] for k in ("ts", "sub", "trigger", "pre", "post")} for c in d["compactacoes"]["lista"]]}
-    for a in out["activeBlock"], out["peakBlock"]:
+    for a in out["activeBlock"], out["peakBlock"], out["peakBlockIO"]:
         if a:
             a.pop("models", None)
     for b in out["blocks"]:
